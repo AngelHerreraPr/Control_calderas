@@ -1,0 +1,92 @@
+/* Estilos generales */
+body { 
+    font-family: Arial, sans-serif; 
+    font-size: 10px; /* Reducimos un punto para que quepa mejor el texto largo */
+    margin: 0; 
+    padding: 10px; 
+    background: #fff; 
+}
+
+.no-print { 
+    margin-bottom: 20px; 
+    background: #eee; 
+    padding: 15px; 
+    border-radius: 5px; 
+    display: flex; 
+    align-items: center; 
+    gap: 15px; 
+}
+
+/* Tabla al 100% para ocupar toda la hoja horizontal */
+table { 
+    width: 100%; 
+    border-collapse: collapse; 
+    table-layout: fixed; 
+    margin-bottom: 30px; 
+}
+
+th, td { 
+    border: 1px solid #000; 
+    padding: 4px 2px; 
+    text-align: center; 
+    height: 30px; /* Aumentamos altura para que el texto respire */
+    overflow: hidden;
+}
+
+/* Ajustamos la columna de parámetros para que NO se amontone el texto */
+.param-name { 
+    text-align: left; 
+    background: #f9f9f9 !important; 
+    font-weight: bold; 
+    width: 250px; /* Ancho fijo suficiente para los nombres largos */
+    padding-left: 8px; 
+    font-size: 10px;
+    line-height: 1.1; /* Ajuste de interlineado */
+}
+
+.header-blue { 
+    background: #2c3e50 !important; 
+    color: white !important; 
+    font-weight: bold; 
+}
+
+.title-caldera { 
+    font-size: 14px; 
+    font-weight: bold; 
+    margin-bottom: 5px; 
+    display: flex; 
+    justify-content: space-between; 
+    margin-top: 20px; 
+    border-bottom: 2px solid #000;
+}
+
+.seccion-texto { 
+    background-color: #fff9e6 !important; 
+    font-style: italic; 
+}
+
+/* --- AJUSTES DE IMPRESIÓN --- */
+@media print { 
+    @page { 
+        size: landscape; 
+        margin: 0.5cm; 
+    } 
+    
+    .no-print { 
+        display: none !important; 
+    } 
+
+    table {
+        width: 100% !important;
+    }
+
+    /* Asegura que los colores de los semáforos se impriman */
+    * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+    }
+
+    th, td {
+        border: 1px solid #000 !important;
+    }
+}
