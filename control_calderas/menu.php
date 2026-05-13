@@ -49,7 +49,9 @@ $es_admin = in_array($_SESSION['nomina'], $admins_autorizados);
             <span></span> CALDERA CLEAVER BROOKS
         </a>
 
-       
+       <a href="captura_gas.php" class="btn-app" style="border-color: #c62828; color: #c62828; margin-top: 15px;">
+            <span>⛽</span> REGISTRO DE GAS (7 AM / 7 PM)
+        </a>
 
         <a href="reporte.php" class="btn-app" style="border-color: #34495e; color: #34495e; margin-top: 10px;">
             <span></span> REPORTE DE CALDERAS

@@ -11,11 +11,7 @@ if (!isset($_SESSION['nomina'])) {
 // AQUÍ CAMBIA EL NOMBRE PARA QUE SE GUARDE EN LA CLEAVER BROOKS
 $nombre_caldera = "Caldera Cleaver Brooks";
 
-// --- OBTENER LA ÚLTIMA LECTURA DE GAS ---
-$query_gas = $db->prepare("SELECT control_gas FROM registros WHERE caldera = ? AND control_gas IS NOT NULL ORDER BY fecha DESC, hora DESC LIMIT 1");
-$query_gas->execute([$nombre_caldera]);
-$res_gas = $query_gas->fetch(PDO::FETCH_ASSOC);
-$ultimo_gas = $res_gas ? $res_gas['control_gas'] : 0;
+
 
 $config = [];
 $query_params = $db->query("SELECT parametro_slug, valor_minimo, valor_maximo FROM configuracion_parametros");
@@ -227,50 +223,7 @@ while ($r = $query_params->fetch(PDO::FETCH_ASSOC)) {
                 $fecha_leon = new DateTime('now', new DateTimeZone('America/Mexico_City'));
                 $hora_actual = (int)$fecha_leon->format('H');
                 $fecha_hoy = $fecha_leon->format('Y-m-d');
-                
-                // ==========================================
-                // 1. LÓGICA DE GAS (Sólo 7 AM y 7 PM)
-                // ==========================================
-                // Ventanas exactas de 2 horas (7:00 a 8:59 y 19:00 a 20:59)
-                $es_ventana_gas_manana = ($hora_actual == 7 || $hora_actual == 8);
-                $es_ventana_gas_noche  = ($hora_actual == 19 || $hora_actual == 20);
-                
-                $mostrar_gas = false;
-                
-                if ($es_ventana_gas_manana) {
-                    // Buscar si ya se guardó gas entre 07:00:00 y 08:59:59 de HOY
-                    $query_gas_manana = $db->prepare("SELECT COUNT(*) FROM registros WHERE caldera = ? AND control_gas IS NOT NULL AND fecha = ? AND hora >= '07:00:00' AND hora <= '08:59:59'");
-                    $query_gas_manana->execute([$nombre_caldera, $fecha_hoy]);
-                    
-                    // Si el conteo es 0, significa que NO lo han llenado, entonces lo mostramos
-                    if ($query_gas_manana->fetchColumn() == 0) {
-                        $mostrar_gas = true; 
-                    }
-                } else if ($es_ventana_gas_noche) {
-                    // Buscar si ya se guardó gas entre 19:00:00 y 20:59:59 de HOY
-                    $query_gas_noche = $db->prepare("SELECT COUNT(*) FROM registros WHERE caldera = ? AND control_gas IS NOT NULL AND fecha = ? AND hora >= '19:00:00' AND hora <= '20:59:59'");
-                    $query_gas_noche->execute([$nombre_caldera, $fecha_hoy]);
-                    
-                    // Si el conteo es 0, significa que NO lo han llenado, entonces lo mostramos
-                    if ($query_gas_noche->fetchColumn() == 0) {
-                        $mostrar_gas = true; 
-                    }
-                }
                 ?>
-                
-                <?php if ($mostrar_gas): ?>
-                    <div class="full-width" style="background-color: #c62828; border: 3px solid #900000; padding: 15px; border-radius: 8px; margin-top: 15px;">
-                        <h3 style="margin-top: 0; color: white; font-size: 16px; text-align: center;">🚨 REGISTRO CRÍTICO DE GAS - INICIO DE TURNO 🚨</h3>
-                        <div class="field">
-                            <label style="color: white; font-weight: bold; text-align: center;">Lectura de Medidor de Gas (m³):</label>
-                            <div style="text-align: center; font-size: 12px; color: #fff; margin-bottom: 5px;">
-                                <i class="fas fa-history"></i> Lectura anterior: <b><?php echo number_format($ultimo_gas, 2); ?> m³</b>
-                            </div>
-                            <input type="number" step="any" name="control_gas" placeholder="Ingresa la lectura actual" id="control_gas_critical"
-                                   style="border: 3px solid #fff; background-color: #ffebee; color: #c62828; font-weight: bold; text-align: center; font-size: 16px;" required>
-                        </div>
-                    </div>
-                <?php endif; ?>
                 
                 <?php
                 // ==========================================
@@ -337,27 +290,12 @@ while ($r = $query_params->fetch(PDO::FETCH_ASSOC)) {
         };
 
         function setFueraDeOperacion() {
-                let gasImput = document.getElementById('control_gas_critical');
-                
-                if (gasInput && gasInput.value.trim() === '') {
-                alert("OBLIGATORIO: La caldera puede estar apagada, pero debes ingresar la lectura del Medidor de Gas antes de ponerla Fuera de Operación.");
-                gasInput.focus(); 
-                return; 
-            }
             if (confirm("¿Estás seguro de registrar la caldera como FUERA DE OPERACIÓN?")) {
                 document.getElementById('fo_flag').value = '1';
-                
-                // Le quitamos lo obligatorio a todos los campos (presión, agua, etc.) EXCEPTO al gas
                 let requeridos = document.querySelectorAll('select[required], input[required]');
-                requeridos.forEach(s => {
-                    if (s.id !== 'control_gas_critical') {
-                        s.removeAttribute('required');
-                    }
-                });
-                
+                requeridos.forEach(s => s.removeAttribute('required'));
                 document.getElementById('formRegistro').submit();
             }
-        
         }
 
         function validar(input, min, max, tipo = 'rango') {

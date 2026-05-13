@@ -20,10 +20,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $inicio_fmt = str_pad($inicio_bloque, 2, "0", STR_PAD_LEFT) . ":00:00";
     $fin_fmt = str_pad($inicio_bloque + 1, 2, "0", STR_PAD_LEFT) . ":59:59";
 
+    // LA MAGIA 1: Agregamos "AND presion IS NOT NULL AND presion != ''" 
+    // Para que ignore completamente el registro del gas y te deje guardar tu caldera a las 6
     $sql_check = "SELECT COUNT(*) FROM registros 
                   WHERE caldera = :caldera 
                   AND fecha = :fecha 
-                  AND hora >= :inicio AND hora <= :fin";
+                  AND hora >= :inicio AND hora <= :fin
+                  AND presion IS NOT NULL AND presion != ''";
                   
     $stmt_check = $db->prepare($sql_check);
     $stmt_check->execute([
@@ -38,44 +41,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($check > 0) {
         $hora_mostrar = str_pad($inicio_bloque, 2, "0", STR_PAD_LEFT) . ":00";
         echo "<script>
-                alert('ERROR: Ya se realizó el registro para el horario de las $hora_mostrar. ¡No se puede sobreescribir!');
+                alert('ERROR: Ya se realizó el registro normal para el horario de las $hora_mostrar. ¡No se puede sobreescribir!');
                 window.location.href = 'menu.php';
               </script>";
         exit(); 
-    }
-
-    // VALIDACIÓN ESPECIAL PARA GAS: Solo a las 7 AM y 7 PM
-    if (isset($_POST['control_gas']) && $_POST['control_gas'] !== '') {
-        if ($hora_entera != 7 && $hora_entera != 19) {
-            echo "<script>
-                    alert('ERROR: El gas solo se puede registrar a las 7:00 AM o 7:00 PM.');
-                    window.history.back();
-                  </script>";
-            exit();
-        }
-        
-        // Verificar si ya hay gas registrado hoy
-        $sql_check_gas = "SELECT COUNT(*) FROM registros 
-                          WHERE caldera = :caldera 
-                          AND fecha = :fecha 
-                          AND control_gas IS NOT NULL
-                          AND (HOUR(hora) = 7 OR HOUR(hora) = 19)";
-        
-        $stmt_check_gas = $db->prepare($sql_check_gas);
-        $stmt_check_gas->execute([
-            ':caldera' => $caldera,
-            ':fecha' => $fecha
-        ]);
-        
-        $check_gas = $stmt_check_gas->fetchColumn();
-        
-        if ($check_gas > 0) {
-            echo "<script>
-                    alert('ERROR: Ya se registró el gas hoy. No puede sobreescribirse hasta después de 12 horas.');
-                    window.location.href = 'menu.php';
-                  </script>";
-            exit();
-        }
     }
 
     $is_fo = (isset($_POST['fuera_operacion']) && $_POST['fuera_operacion'] == '1');
@@ -96,13 +65,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         nomina, caldera, fecha, hora, presion, 
         nivel_caldera, nivel_condensados, temp_agua, 
         sdd, ph, dureza, conductividad, oxigeno,
-        control_gas,
         verif_flama, verif_fugas, verif_alarmas
     ) VALUES (
         :nom, :cal, :fec, :hor, :pre, 
         :n_cal, :n_con, :t_agu, 
         :sdd, :ph, :dur, :con, :oxi,
-        :c_gas,
         :v_fla, :v_fug, :v_ala
     )";
 
@@ -112,12 +79,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($is_fo) return 'F.O.';
         if (!isset($post_val) || $post_val === '') return null;
         return $post_val;
-    }
-
-    function checkValueFloat($post_val, $is_fo) {
-        if ($is_fo) return null; 
-        if (!isset($post_val) || $post_val === '') return null;
-        return floatval($post_val);
     }
 
     $exito = $stmt->execute([
@@ -134,65 +95,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ':dur'   => checkValueText($_POST['dureza'] ?? '', $is_fo),
         ':con'   => checkValueText($_POST['conductividad'] ?? '', $is_fo),
         ':oxi'   => checkValueText($_POST['oxigeno'] ?? '', $is_fo),
-        ':c_gas' => checkValueFloat($_POST['control_gas'] ?? '', $is_fo),
         ':v_fla' => $is_fo ? 'F.O.' : ($_POST['verif_flama'] ?? ''),
         ':v_fug' => $is_fo ? 'F.O.' : ($_POST['verif_fugas'] ?? ''),
         ':v_ala' => $is_fo ? 'F.O.' : ($_POST['verif_alarmas'] ?? '')
     ]);
 
     if($exito) {
-        // CALCULAR CONSUMO DE GAS (7 AM - 7 PM y 7 PM - 7 AM)
-        if (($hora_entera == 19) && isset($_POST['control_gas']) && $_POST['control_gas'] !== '') {
-            $lectura_actual = floatval($_POST['control_gas']);
-            
-            // Buscar lectura de las 7 AM del mismo día
-            $query_lectura_inicial = $db->prepare("
-                SELECT id, control_gas FROM registros 
-                WHERE caldera = ? AND fecha = ? 
-                AND hora >= '07:00:00' AND hora <= '08:59:59'
-                AND control_gas IS NOT NULL
-                ORDER BY id DESC LIMIT 1
-            ");
-            $query_lectura_inicial->execute([$caldera, $fecha]);
-            $registro_inicial = $query_lectura_inicial->fetch(PDO::FETCH_ASSOC);
-            
-            if ($registro_inicial) {
-                $lectura_inicial = floatval($registro_inicial['control_gas']);
-                $consumo = $lectura_actual - $lectura_inicial;
-                
-                // Actualizar ambos registros con el consumo
-                $db->prepare("UPDATE registros SET consumo_gas = ? WHERE id = ?")->execute([$consumo, $registro_inicial['id']]);
-                $db->prepare("UPDATE registros SET consumo_gas = ? WHERE id = (SELECT MAX(id) FROM registros WHERE caldera = ? AND fecha = ? AND hora >= '19:00:00' AND hora <= '20:59:59')")->execute([$consumo, $caldera, $fecha]);
-            }
-        }
-        
-        // Calcular consumo de noche (7 PM del día anterior a 7 AM del día actual)
-        if (($hora_entera == 7) && isset($_POST['control_gas']) && $_POST['control_gas'] !== '') {
-            $lectura_actual = floatval($_POST['control_gas']);
-            $fecha_ayer = date('Y-m-d', strtotime('-1 day'));
-            
-            // Buscar lectura de las 7 PM del día anterior
-            $query_lectura_inicial = $db->prepare("
-                SELECT id, control_gas FROM registros 
-                WHERE caldera = ? AND fecha = ? 
-                AND hora >= '19:00:00' AND hora <= '20:59:59'
-                AND control_gas IS NOT NULL
-                ORDER BY id DESC LIMIT 1
-            ");
-            $query_lectura_inicial->execute([$caldera, $fecha_ayer]);
-            $registro_inicial = $query_lectura_inicial->fetch(PDO::FETCH_ASSOC);
-            
-            if ($registro_inicial) {
-                $lectura_inicial = floatval($registro_inicial['control_gas']);
-                $consumo = $lectura_actual - $lectura_inicial;
-                
-                // Actualizar ambos registros con el consumo
-                $db->prepare("UPDATE registros SET consumo_gas = ? WHERE id = ?")->execute([$consumo, $registro_inicial['id']]);
-                $db->prepare("UPDATE registros SET consumo_gas = ? WHERE id = (SELECT MAX(id) FROM registros WHERE caldera = ? AND fecha = ? AND hora >= '07:00:00' AND hora <= '08:59:59')")->execute([$consumo, $caldera, $fecha]);
-            }
-        }
-
-        $webhook_url = "htt";
+        $webhook_url = "htt"; // TEAMS WEBHOOK
         $operador = $_SESSION['nombre_usuario'] ?? $_SESSION['nomina'];
         $estado = $is_fo ? "FUERA DE OPERACIÓN ❌" : "OPERANDO NORMAL ✅";
         $color_tarjeta = $is_fo ? "E74C3C" : "009688"; 

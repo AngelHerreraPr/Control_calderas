@@ -22,16 +22,23 @@ $horas_columnas = [
 
 function getData($caldera, $hora, $campo, $fecha) {
     global $db;
-    $inicio = $hora; 
+    $inicio = $hora . ':00'; 
     
     $obj_hora = DateTime::createFromFormat('H:i', $hora);
     $obj_hora->modify('+1 hour 59 minutes');
     $fin = $obj_hora->format('H:i') . ':59'; 
 
+    // AQUÍ ESTÁ LA CORRECCIÓN MÁGICA: 
+    // Rescata el historial F.O. de Cleaver Brooks pero sigue bloqueando el Gas
     $query = "SELECT * FROM registros 
               WHERE caldera = :caldera 
               AND fecha = :fecha 
               AND hora >= :inicio AND hora <= :fin 
+              AND (
+                  (presion IS NOT NULL AND presion != '') 
+                  OR 
+                  (verif_flama = 'F.O.' AND hora NOT IN ('07:00:00', '19:00:00'))
+              )
               ORDER BY id DESC LIMIT 1";
               
     $stmt = $db->prepare($query);
@@ -48,7 +55,7 @@ function getData($caldera, $hora, $campo, $fecha) {
         $flama_texto = isset($row['verif_flama']) ? (string)$row['verif_flama'] : '';
         $es_fo = (strpos(strtoupper($flama_texto), 'F.O.') !== false);
         
-        if ($es_fo && $campo !== 'hora' && $campo !== 'nomina' && $campo !== 'control_gas') {
+        if ($es_fo && $campo !== 'hora' && $campo !== 'nomina') {
             return "F.O.";
         }
         
@@ -92,6 +99,7 @@ function colorTexto($v) {
     <meta charset="UTF-8">
     <title>Reporte Bitácora Calderas</title>
     <link rel="stylesheet" href="reporte.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
@@ -118,23 +126,9 @@ function colorTexto($v) {
 <?php 
 $calderas_a_mostrar = ($caldera_filtro == 'todas') ? ["Caldera Myrggo", "Caldera Cleaver Brooks"] : [$caldera_filtro];
 
+$datos_grafica_gas = []; 
+
 foreach ($calderas_a_mostrar as $cal): 
-    // --- LÓGICA DE CÁLCULO DE GAS ---
-    $gas_values = [];
-    foreach($horas_columnas as $h) {
-        $val = getData($cal, $h, 'control_gas', $fecha_filtro);
-        if ($val !== "" && $val !== "F.O." && $val !== null) {
-            $gas_values[] = (float)$val;
-        }
-    }
-    $consumo_total = 0;
-    $lectura_inicio = 0;
-    $lectura_fin = 0;
-    if (count($gas_values) > 0) {
-        $lectura_inicio = $gas_values[0];
-        $lectura_fin = $gas_values[count($gas_values) - 1];
-        $consumo_total = $lectura_fin - $lectura_inicio;
-    }
 ?>
     <div class="title-caldera">
         <span> <?php echo $cal; ?></span>
@@ -225,13 +219,6 @@ foreach ($calderas_a_mostrar as $cal):
         </tr>
 
         <tr>
-            <td class="param-name" style="color: #0d47a1; font-weight: bold;">Lectura Medidor Gas (m³)</td>
-            <?php foreach($horas_columnas as $h): $v = getData($cal, $h, 'control_gas', $fecha_filtro); ?>
-                <td style="font-weight: bold; text-align: center; color: #1a73e8; background-color: #f8f9fa; border: 1px solid #dee2e6;"><?php echo $v; ?></td>
-            <?php endforeach; ?>
-        </tr>
-
-        <tr>
             <td class="param-name seccion-texto">Verificar Flama / Combustión</td>
             <?php foreach($horas_columnas as $h): $v = getData($cal, $h, 'verif_flama', $fecha_filtro); ?>
                 <td style="<?php echo colorTexto($v); ?>"><?php echo $v; ?></td>
@@ -251,21 +238,58 @@ foreach ($calderas_a_mostrar as $cal):
                 <td style="<?php echo colorTexto($v); ?>"><?php echo $v; ?></td>
             <?php endforeach; ?>
         </tr>
-
-        <tr>
-            <td colspan="13" style="background-color: #e3f2fd; text-align: left; padding: 12px; font-size: 13px; border: 2px solid #0d47a1;">
-                <b style="color: #0d47a1;">Resumen de Gas del Día:</b> &nbsp;
-                Lectura Inicial: <b><?php echo $lectura_inicio; ?> m³</b> &nbsp;|&nbsp; 
-                Lectura Final: <b><?php echo $lectura_fin; ?> m³</b> &nbsp;|&nbsp; 
-                <span style="color: #c62828; font-size: 14px;">Consumo Total: <b><?php echo number_format($consumo_total, 2); ?> m³</b></span>
-            </td>
-        </tr>
     </table>
+
+    <div style="background-color: #e3f2fd; padding: 12px; border: 2px solid #0d47a1; border-radius: 8px; margin-bottom: 40px; display: flex; justify-content: space-around; align-items: center; font-family: sans-serif;">
+        <?php 
+        $q_manana = $db->prepare("SELECT control_gas, verif_flama FROM registros WHERE caldera = ? AND fecha = ? AND hora >= '07:00:00' AND hora <= '08:59:59' AND (control_gas IS NOT NULL OR (verif_flama = 'F.O.' AND (presion IS NULL OR presion = ''))) ORDER BY id DESC LIMIT 1");
+        $q_manana->execute([$cal, $fecha_filtro]);
+        $row_m = $q_manana->fetch(PDO::FETCH_ASSOC);
+
+        $q_noche = $db->prepare("SELECT control_gas, verif_flama FROM registros WHERE caldera = ? AND fecha = ? AND hora >= '19:00:00' AND hora <= '20:59:59' AND (control_gas IS NOT NULL OR (verif_flama = 'F.O.' AND (presion IS NULL OR presion = ''))) ORDER BY id DESC LIMIT 1");
+        $q_noche->execute([$cal, $fecha_filtro]);
+        $row_n = $q_noche->fetch(PDO::FETCH_ASSOC);
+
+        $es_fo_m = ($row_m && strpos(strtoupper($row_m['verif_flama'] ?? ''), 'F.O.') !== false);
+        $gas_manana_str = $es_fo_m ? "F.O." : ($row_m ? $row_m['control_gas'] : null);
+        $val_m = ($row_m && is_numeric($row_m['control_gas'])) ? (float)$row_m['control_gas'] : 0;
+
+        $es_fo_n = ($row_n && strpos(strtoupper($row_n['verif_flama'] ?? ''), 'F.O.') !== false);
+        $gas_noche_str = $es_fo_n ? "F.O." : ($row_n ? $row_n['control_gas'] : null);
+        $val_n = ($row_n && is_numeric($row_n['control_gas'])) ? (float)$row_n['control_gas'] : 0;
+
+        $consumo_dia = (!$es_fo_m && !$es_fo_n && $gas_manana_str !== null && $gas_noche_str !== null) ? ($val_n - $val_m) : 0;
+        
+        $lbl_m = ($gas_manana_str === "F.O.") ? "<span style='color:#d35400;'>FUERA DE OPERACIÓN</span>" : ($gas_manana_str !== null ? $gas_manana_str . " m³" : "<span style='color:#999; font-size:14px;'>-- Pendiente --</span>");
+        
+        $lbl_n = ($gas_noche_str === "F.O.") ? "<span style='color:#d35400;'>FUERA DE OPERACIÓN</span>" : ($gas_noche_str !== null ? $gas_noche_str . " m³" : "<span style='color:#999; font-size:14px;'>-- Pendiente --</span>");
+
+        $datos_grafica_gas[$cal] = [
+            '7am' => ($gas_manana_str !== null && !$es_fo_m) ? $val_m : "null",
+            '7pm' => ($gas_noche_str !== null && !$es_fo_n) ? $val_n : "null"
+        ];
+        ?>
+        <div style="font-size: 16px; color: #0d47a1;">
+            <i class="fas fa-gas-pump"></i> <b style="text-transform: uppercase;">Control de Gas Diario</b>
+        </div>
+        <div style="font-size: 14px;">
+            Lectura <b>7:00 AM</b>:<br>
+            <span style="font-size: 18px; color: #1a73e8; font-weight: bold;"><?php echo $lbl_m; ?></span>
+        </div>
+        <div style="font-size: 14px;">
+            Lectura <b>7:00 PM</b>:<br>
+            <span style="font-size: 18px; color: #1a73e8; font-weight: bold;"><?php echo $lbl_n; ?></span>
+        </div>
+        <div style="font-size: 14px; text-align: center;">
+            Consumo (Turno Día):<br>
+            <span style="font-size: 20px; color: #c62828; font-weight: bold; background: #ffebee; padding: 2px 10px; border-radius: 5px;"><?php echo number_format($consumo_dia, 2); ?> m³</span>
+        </div>
+    </div>
 <?php endforeach; ?>
 
 <div class="no-print" style="padding: 30px; text-align: center; margin-top: 40px; border-top: 2px solid #2c3e50;">
-    <h3 style="color: #2c3e50;">📈 Gráfica de Lecturas de Gas (m³) - <?php echo $fecha_filtro; ?></h3>
-    <div style="position: relative; height:400px; width:100%; max-width: 900px; margin: 0 auto;">
+    <h3 style="color: #2c3e50;">📈 Gráfica de Consumo de Gas (Turno Día) - <?php echo $fecha_filtro; ?></h3>
+    <div style="position: relative; height:350px; width:100%; max-width: 800px; margin: 0 auto;">
         <canvas id="gasChart"></canvas>
     </div>
 </div>
@@ -273,39 +297,34 @@ foreach ($calderas_a_mostrar as $cal):
 <script>
     const ctx = document.getElementById('gasChart').getContext('2d');
     const gasChart = new Chart(ctx, {
-        type: 'bar', // ¡Cambiamos de 'line' a 'bar' (Barras)!
+        type: 'bar',
         data: {
-            labels: <?php echo json_encode($horas_columnas); ?>,
+            labels: ['Lectura 7:00 AM (Inicio)', 'Lectura 7:00 PM (Fin Turno)'],
             datasets: [
             <?php 
-            // Colores más modernos: Fondo semi-transparente y borde sólido
             $colores_fondo = [
-                'Caldera Myrggo' => 'rgba(26, 115, 232, 0.6)', // Azul translúcido
-                'Caldera Cleaver Brooks' => 'rgba(230, 81, 0, 0.6)' // Naranja translúcido
+                'Caldera Myrggo' => 'rgba(26, 115, 232, 0.7)', 
+                'Caldera Cleaver Brooks' => 'rgba(230, 81, 0, 0.7)' 
             ];
             $colores_borde = [
-                'Caldera Myrggo' => '#1a73e8', // Azul sólido
-                'Caldera Cleaver Brooks' => '#e65100' // Naranja sólido
+                'Caldera Myrggo' => '#1a73e8', 
+                'Caldera Cleaver Brooks' => '#e65100' 
             ];
 
             foreach ($calderas_a_mostrar as $cal) {
-                $datos_js = [];
-                foreach($horas_columnas as $h) {
-                    $v = getData($cal, $h, 'control_gas', $fecha_filtro);
-                    $datos_js[] = (is_numeric($v)) ? $v : "null";
-                }
-                
                 $bg_color = isset($colores_fondo[$cal]) ? $colores_fondo[$cal] : 'rgba(39, 174, 96, 0.6)';
                 $border_color = isset($colores_borde[$cal]) ? $colores_borde[$cal] : '#27ae60';
                 
+                $p1 = $datos_grafica_gas[$cal]['7am'];
+                $p2 = $datos_grafica_gas[$cal]['7pm'];
+
                 echo "{
                     label: '{$cal}',
-                    data: [" . implode(",", $datos_js) . "],
+                    data: [{$p1}, {$p2}],
                     backgroundColor: '{$bg_color}',
                     borderColor: '{$border_color}',
                     borderWidth: 2,
-                    borderRadius: 6, // Le da un toque redondeado y moderno a las barras
-                    borderSkipped: false
+                    borderRadius: 6
                 },";
             }
             ?>
@@ -315,21 +334,11 @@ foreach ($calderas_a_mostrar as $cal):
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
-                legend: { 
-                    display: true, 
-                    position: 'top',
-                    labels: { font: { size: 13, weight: 'bold' } }
-                }
+                legend: { position: 'top', labels: { font: { size: 13, weight: 'bold' } } }
             },
             scales: {
-                y: { 
-                    beginAtZero: false, 
-                    title: { display: true, text: 'Lectura del Medidor (m³)', font: {weight: 'bold'} } 
-                },
-                x: { 
-                    title: { display: true, text: 'Hora del Día', font: {weight: 'bold'} },
-                    grid: { display: false } // Quitamos las líneas verticales del fondo para que se vea más limpio
-                }
+                y: { beginAtZero: false, title: { display: true, text: 'Lectura Medidor (m³)', font: {weight: 'bold'} } },
+                x: { grid: { display: false } }
             }
         }
     });
