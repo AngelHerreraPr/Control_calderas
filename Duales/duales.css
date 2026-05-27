@@ -1,0 +1,185 @@
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background: #f5f7fa;
+    color: #333;
+}
+
+.header {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    padding: 15px 30px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+}
+
+.header span {
+    font-size: 14px;
+}
+
+.btn-salir {
+    background: rgba(255,255,255,0.2);
+    color: white;
+    padding: 10px 20px;
+    border-radius: 6px;
+    text-decoration: none;
+    font-weight: bold;
+    transition: 0.3s;
+    border: 1px solid rgba(255,255,255,0.3);
+}
+
+.btn-salir:hover {
+    background: rgba(255,255,255,0.3);
+}
+
+.container {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 20px;
+}
+
+h2 {
+    color: #667eea;
+    margin-bottom: 30px;
+}
+
+.tablero-duales {
+    display: flex;
+    flex-direction: column;
+    gap: 30px;
+}
+
+.seccion-area {
+    background: white;
+    border-radius: 12px;
+    padding: 25px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+    border-top: 5px solid #667eea;
+}
+
+.titulo-area {
+    color: #667eea;
+    margin-bottom: 20px;
+    font-size: 18px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    border-bottom: 2px solid #667eea;
+    padding-bottom: 10px;
+}
+
+.tabla-equipos {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.tabla-equipos thead {
+    background: #f8f9fa;
+}
+
+.tabla-equipos th {
+    padding: 15px;
+    text-align: left;
+    font-weight: 600;
+    color: #667eea;
+    border-bottom: 2px solid #e0e0e0;
+    font-size: 13px;
+    text-transform: uppercase;
+}
+
+.tabla-equipos td {
+    padding: 15px;
+    border-bottom: 1px solid #e0e0e0;
+    vertical-align: middle;
+}
+
+.tabla-equipos tbody tr:hover {
+    background: #f8f9fa;
+    transition: background 0.2s;
+}
+
+/* INDICADORES DE ESTADO */
+.indicador {
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-weight: bold;
+    font-size: 12px;
+    display: inline-block;
+    text-transform: uppercase;
+}
+
+.estado-verde {
+    background: #d4edda;
+    color: #155724;
+    border: 1px solid #c3e6cb;
+}
+
+.estado-amarillo {
+    background: #fff3cd;
+    color: #856404;
+    border: 1px solid #ffeeba;
+}
+
+.estado-rojo {
+    background: #f8d7da;
+    color: #721c24;
+    border: 1px solid #f5c6cb;
+}
+
+/* BOTONES DE ACCIÓN */
+.btn-accion {
+    padding: 8px 14px;
+    margin-right: 8px;
+    text-decoration: none;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    transition: all 0.3s;
+    display: inline-block;
+    background: #667eea;
+    color: white;
+    border: 1px solid #667eea;
+}
+
+.btn-accion:hover {
+    background: #764ba2;
+    border-color: #764ba2;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 10px rgba(102, 126, 234, 0.3);
+}
+
+.btn-secundario {
+    background: transparent;
+    color: #667eea;
+}
+
+.btn-secundario:hover {
+    background: #667eea;
+    color: white;
+}
+
+/* RESPONSIVE */
+@media (max-width: 768px) {
+    .tabla-equipos {
+        font-size: 12px;
+    }
+    
+    .tabla-equipos th,
+    .tabla-equipos td {
+        padding: 10px;
+    }
+    
+    .btn-accion {
+        padding: 6px 10px;
+        font-size: 11px;
+        margin-bottom: 5px;
+        display: block;
+        margin-right: 0;
+    }
+}
