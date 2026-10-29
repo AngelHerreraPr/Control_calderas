@@ -1,6 +1,10 @@
 <?php
 session_start();
-date_default_timezone_set('America/Mazatlan');
+header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
+header("Cache-Control: post-check=0, pre-check=0", false);
+header("Pragma: no-cache");
+header("Expires: 0");
+date_default_timezone_set('America/Mexico_City');
 include("../db.php");
 
 if (!isset($_SESSION['nomina'])) {
@@ -147,6 +151,10 @@ while ($r = $query_params->fetch(PDO::FETCH_ASSOC)) {
             background: #e67e22;
         }
     </style>
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <script src="../alertas.js?v=<?php echo time(); ?>"></script>
 </head>
 
 <body>
@@ -169,7 +177,8 @@ while ($r = $query_params->fetch(PDO::FETCH_ASSOC)) {
 
                 <div class="field">
                     <label>Hora del registro</label>
-                    <input type="time" name="hora" value="<?php echo date('H:i'); ?>" readonly style="background-color: #e9ecef; color: #666; pointer-events: none;">
+                    <?php $ahora_c = get_fecha_hora_centro(); ?>
+                    <input type="time" name="hora" id="input_hora" value="<?php echo $ahora_c->format('H:i'); ?>" readonly style="background-color: #e9ecef; color: #666; pointer-events: none;">
                 </div>
 
                 <div class="field">
@@ -220,12 +229,13 @@ while ($r = $query_params->fetch(PDO::FETCH_ASSOC)) {
 
                 
                 <?php
-                $hora_control = (int)date('H');
+                $ahora_control = get_fecha_hora_centro();
+                $hora_control = (int)$ahora_control->format('H');
                 // Verificaciones visibles entre 2:00-3:59 AM y 14:00-15:59 (2PM-3:59PM)
                 $es_hora_verificacion = ($hora_control >= 2 && $hora_control <= 3) || ($hora_control >= 14 && $hora_control <= 15);
-                if ($es_hora_verificacion):
+                // Renderizamos siempre el contenedor y controlamos display + required en PHP y JS
                 ?>
-                    <div class="full-width" style="background-color: #fff3cd; border: 2px solid #ffc107; padding: 15px; border-radius: 8px; margin-top: 15px;">
+                    <div id="seccion_verificacion" class="full-width" style="background-color: #fff3cd; border: 2px solid #ffc107; padding: 15px; border-radius: 8px; margin-top: 15px; display: <?php echo $es_hora_verificacion ? 'block' : 'none'; ?>;">
                         <h3 style="margin-top: 0; color: #d35400; font-size: 16px; text-align: center;">⚠️ VERIFICACIÓN DE TURNO (Obligatorio)</h3>
 
                         <div style="display: grid; grid-template-columns: 1fr; gap: 15px;">
@@ -257,7 +267,29 @@ while ($r = $query_params->fetch(PDO::FETCH_ASSOC)) {
                             </div>
                         </div>
                     </div>
-                <?php endif; ?>
+
+                
+                <?php
+                // Purgas obligatorias: ventana de 1 hora entera a las 8, 12 y 4 (horas 0, 4, 8, 12, 16, 20)
+                $bloque_purga_num = (floor($hora_control / 2) * 2);
+                $es_hora_purga = in_array($hora_control, [0, 4, 8, 12, 16, 20]);
+                // Renderizamos siempre el contenedor de purga y controlamos display + required en PHP y JS
+                ?>
+                    <div id="seccion_purga" class="full-width" style="background-color: #e0f2fe; border: 2px solid #0284c7; padding: 15px; border-radius: 8px; margin-top: 15px; display: <?php echo $es_hora_purga ? 'block' : 'none'; ?>;">
+                        <h3 style="margin-top: 0; color: #0369a1; font-size: 16px; text-align: center;">💧 CONTROL DE PURGAS </h3>
+
+                        <div style="display: grid; grid-template-columns: 1fr; gap: 15px;">
+                            <div class="field">
+                                <label>¿Se realizó la purga de caldera?:</label>
+                                <select name="purga_realizada" id="p_realizada" style="border-color: #0284c7;" <?php echo $es_hora_purga ? 'required' : ''; ?>>
+                                    <option value="">-- SELECCIONAR --</option>
+                                    <option value="SI">Sí</option>
+                                    <option value="NO">No</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
 
                 <div class="full-width">
                     <button type="submit" class="btn-save">GUARDAR REGISTRO</button>
@@ -267,8 +299,26 @@ while ($r = $query_params->fetch(PDO::FETCH_ASSOC)) {
     </div>
 
     <script>
-        window.onload = function() {
-            let hora_actual = new Date().getHours();
+        function obtenerHoraCentro() {
+            const ahora = new Date();
+            const opciones = { timeZone: 'America/Mexico_City', hour12: false, hour: '2-digit', minute: '2-digit' };
+            const partes = new Intl.DateTimeFormat('es-MX', opciones).formatToParts(ahora);
+            let h = '00', m = '00';
+            partes.forEach(p => {
+                if (p.type === 'hour') h = p.value;
+                if (p.type === 'minute') m = p.value;
+            });
+            return {
+                h: parseInt(h, 10),
+                horaCorta: `${h}:${m}`
+            };
+        }
+
+        function actualizarSeccionesPorHora() {
+            let tCentro = obtenerHoraCentro();
+            let inpHora = document.getElementById('input_hora') || document.querySelector('input[name="hora"]');
+            if (inpHora) inpHora.value = tCentro.horaCorta;
+            let hora_actual = tCentro.h;
             // Verificaciones obligatorias entre 2-3:59 AM y 14-15:59 (2PM-3:59PM)
             let es_ventana_verificacion = (hora_actual >= 2 && hora_actual <= 3) || (hora_actual >= 14 && hora_actual <= 15);
             if (es_ventana_verificacion) {
@@ -278,6 +328,67 @@ while ($r = $query_params->fetch(PDO::FETCH_ASSOC)) {
                 if (f1) f1.required = true;
                 if (f2) f2.required = true;
                 if (f3) f3.required = true;
+            }
+
+            // Purgas obligatorias cada 4 horas: 8, 12 y 4 (bloques 0, 4, 8, 12, 16, 20)
+            let bloque = Math.floor(hora_actual / 2) * 2;
+            let es_ventana_purga = [0, 4, 8, 12, 16, 20].includes(hora_actual);
+            if (true) {
+                let p = document.getElementById('p_realizada');
+            let secVerif = document.getElementById('seccion_verificacion');
+            let f1 = document.getElementById('v_flama');
+            let f2 = document.getElementById('v_fugas');
+            let f3 = document.getElementById('v_alarmas');
+            if (secVerif) secVerif.style.display = es_ventana_verificacion ? 'block' : 'none';
+            [f1, f2, f3].forEach(el => {
+                if (el) {
+                    el.required = es_ventana_verificacion;
+                    el.disabled = !es_ventana_verificacion;
+                    if (!es_ventana_verificacion) el.value = '';
+                }
+            });
+
+            let secPurga = document.getElementById('seccion_purga');
+            if (secPurga) secPurga.style.display = es_ventana_purga ? 'block' : 'none';
+            if (p) {
+                p.required = es_ventana_purga;
+                p.disabled = !es_ventana_purga;
+                if (!es_ventana_purga) p.value = '';
+            }
+            }
+        }
+
+        window.addEventListener('DOMContentLoaded', function() {
+            actualizarSeccionesPorHora();
+            setInterval(actualizarSeccionesPorHora, 10000);
+        });
+
+        window.addEventListener('pageshow', function(event) {
+            if (event.persisted) {
+                window.location.reload();
+            } else {
+                actualizarSeccionesPorHora();
+            }
+        });
+
+        document.getElementById('formRegistro').addEventListener('submit', function(e) {
+            if (document.getElementById('fo_flag').value !== '1') {
+                actualizarSeccionesPorHora();
+                let tCentro = obtenerHoraCentro();
+                if ([0, 4, 8, 12, 16, 20].includes(tCentro.h)) {
+                    let p = document.getElementById('p_realizada');
+                    if (!p || !p.value) {
+                        e.preventDefault();
+                        alert('Es obligatorio indicar si se realizó la purga de caldera (Sí / No).');
+                        if (p) p.focus();
+                        return false;
+                    }
+                }
+            }
+        });
+
+        function _unused() {
+            if (false) {
             }
         };
 

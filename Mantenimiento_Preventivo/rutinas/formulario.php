@@ -10,7 +10,7 @@ if (!isset($_SESSION['nomina'])) {
 $frecuencia = $_GET['f'] ?? 'Diario';
 $caldera_sel = $_GET['caldera'] ?? 'CALDERA MYRGGO';
 
-date_default_timezone_set('America/Mexico_City');
+date_default_timezone_set('America/Mazatlan');
 
 // MAGIA 1: Calculamos los límites de tiempo exactos dependiendo de la sección
 function obtenerLimitesPeriodo($frec) {

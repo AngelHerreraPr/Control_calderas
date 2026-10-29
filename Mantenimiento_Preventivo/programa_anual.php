@@ -2,10 +2,25 @@
 session_start();
 include("../db.php"); 
 
-if (!isset($_SESSION['nomina'])) { header("Location: index.php"); exit(); }
+//if (!isset($_SESSION['nomina'])) { header("Location: index.php"); exit(); }
 
 $caldera_filtro = $_GET['c'] ?? 'CALDERA MYRGGO';
-$anio = $_GET['anio'] ?? date('Y');
+$anio = (int)($_GET['anio'] ?? date('Y')); // Convertido a entero para mayor seguridad
+
+// --- Lógica de semáforos ---
+$hoy = new DateTime();
+$anio_actual = (int)$hoy->format('Y');
+$semana_actual = (int)$hoy->format('W');
+$mes_actual = (int)$hoy->format('n');
+$trimestre_actual = ceil($mes_actual / 3);
+$semestre_actual = ceil($mes_actual / 6);
+
+// --- FECHA DE ARRANQUE DEL SISTEMA ---
+$anio_arranque = 2026;
+$mes_arranque = 4; // Abril
+$semana_arranque = 16; // A partir de la semana 16
+$trimestre_arranque = 2; // 2do Trimestre (Abr-Jun)
+$semestre_arranque = 1; 
 
 // 1. Obtenemos las tareas excluyendo las Diarias
 $sql_tareas = "SELECT id, actividad, frecuencia_nombre FROM tareas_catalogo 
@@ -15,7 +30,7 @@ $stmt_tareas = $db->prepare($sql_tareas);
 $stmt_tareas->execute([':caldera' => $caldera_filtro]);
 $tareas_raw = $stmt_tareas->fetchAll(PDO::FETCH_ASSOC);
 
-// Agrupamos las tareas por frecuencia para poder dibujar tablas separadas
+// Agrupamos las tareas por frecuencia
 $tareas = ['Semanal' => [], 'Mensual' => [], 'Trimestral' => [], 'Semestral' => [], 'Anual' => []];
 foreach($tareas_raw as $t) {
     if(isset($tareas[$t['frecuencia_nombre']])) {
@@ -23,7 +38,7 @@ foreach($tareas_raw as $t) {
     }
 }
 
-// 2. Obtenemos el historial exitoso (OK) del año y calculamos en qué semana/mes/trimestre cayó
+// 2. Obtenemos el historial exitoso (OK) del año
 $sql_ej = "SELECT id_tarea, fecha_ejecucion 
            FROM ejecucion_mantenimiento 
            WHERE caldera = :caldera 
@@ -38,13 +53,11 @@ while($row = $stmt_ej->fetch(PDO::FETCH_ASSOC)) {
     $fecha = new DateTime($row['fecha_ejecucion']);
     $id_t = $row['id_tarea'];
     
-    // Cálculos de calendario
-    $semana = (int)$fecha->format("W"); // Semana del año (1 a 52)
-    $mes = (int)$fecha->format("n");    // Mes (1 a 12)
-    $trimestre = ceil($mes / 3);        // Trimestre (1 a 4)
-    $semestre = ceil($mes / 6);         // Semestre (1 a 2)
+    $semana = (int)$fecha->format("W");
+    $mes = (int)$fecha->format("n");
+    $trimestre = ceil($mes / 3);
+    $semestre = ceil($mes / 6);
     
-    // Guardamos que se realizó en ese periodo específico
     $realizados['Semanal'][$id_t][$semana] = true;
     $realizados['Mensual'][$id_t][$mes] = true;
     $realizados['Trimestral'][$id_t][$trimestre] = true;
@@ -68,9 +81,12 @@ $meses_nombres = [1=>'Ene', 2=>'Feb', 3=>'Mar', 4=>'Abr', 5=>'May', 6=>'Jun', 7=
         th, td { border: 1px solid #aaa; padding: 6px; text-align: center; }
         .header-blue { background: #0e154d; color: white; }
         
-        .col-pequena { width: 1.5%; font-size: 10px; } 
+        .col-pequena { width: 1.5%; font-size: 10px; }
         .hecho { background-color: #4caf50; color: white; font-weight: bold; }
-        .vacio { color: #ddd; }
+        .vencido { background-color: #f44336; color: white; font-weight: bold; }
+        .pendiente { background-color: #ffeb3b; color: #333; font-weight: bold; }
+        .programado { color: #ddd; }
+        .celda-vacia { background-color: #f0f0f0; border-color: #e0e0e0; } /* Estilo para las celdas antes del arranque */
         
         .titulo-seccion { background: #e0f2f1; color: #00796b; padding: 10px; margin: 0; border-left: 5px solid #009688; font-size: 15px; }
         
@@ -80,47 +96,26 @@ $meses_nombres = [1=>'Ene', 2=>'Feb', 3=>'Mar', 4=>'Abr', 5=>'May', 6=>'Jun', 7=
         
         .print-only { display: none; }
 
-        /* ========================================================
-           MAGIA PARA IMPRIMIR
-           ======================================================== */
         @media print {
-            @page { 
-                size: landscape; 
-                margin: 5mm; 
-            }
+            @page { size: landscape; margin: 5mm; }
             body { background: white; padding: 0; }
             .container { box-shadow: none; padding: 0; }
-            
             .no-print { display: none !important; }
-            
             .print-only { display: block; text-align: center; margin-bottom: 15px; font-size: 16px; font-weight: bold; color: #555; }
-            
-            /* LA SOLUCIÓN AL CORTE DE PÁGINA ESTÁ AQUÍ */
-            .table-responsive { 
-                overflow-x: visible !important; 
-                border: none; 
-                margin-bottom: 20px;
-                /* Estas reglas le dicen a la impresora que NO parta la tabla a la mitad */
-                page-break-inside: avoid; 
-                break-inside: avoid;
-            }
-            
-            /* También evitamos que las filas se rompan a la mitad */
+            .table-responsive { overflow-x: visible !important; border: none; margin-bottom: 20px; page-break-inside: avoid; break-inside: avoid; }
             tr { page-break-inside: avoid; page-break-after: auto; }
-            
             table { min-width: 100% !important; border-collapse: collapse; page-break-inside: auto; }
-            
             th, td { font-size: 9px !important; padding: 2px !important; border: 1px solid #000 !important; }
             .titulo-seccion { font-size: 12px; padding: 5px; color: black; background: #eee !important; border-left: 3px solid #000; }
-            
-            * {
-                -webkit-print-color-adjust: exact !important;
-                print-color-adjust: exact !important;
-            }
+            * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
             .hecho { background-color: #4caf50 !important; color: white !important; }
+            .vencido { background-color: #f44336 !important; color: white !important; }
+            .pendiente { background-color: #ffeb3b !important; color: #333 !important; }
             .header-blue { background: #0e154d !important; color: white !important; }
+            .celda-vacia { background-color: #f0f0f0 !important; }
         }
     </style>
+    <script src="../alertas.js"></script>
 </head>
 <body>
 
@@ -137,8 +132,9 @@ $meses_nombres = [1=>'Ene', 2=>'Feb', 3=>'Mar', 4=>'Abr', 5=>'May', 6=>'Jun', 7=
             <div>
                 <b style="color:#00796b;">Año:</b> 
                 <select name="anio" onchange="this.form.submit()">
-                    <option value="2025" <?php if($anio=='2025') echo 'selected';?>>2025</option>
-                    <option value="2026" <?php if($anio=='2026') echo 'selected';?>>2026</option>
+                    <option value="2024" <?php if($anio==2024) echo 'selected';?>>2024</option>
+                    <option value="2025" <?php if($anio==2025) echo 'selected';?>>2025</option>
+                    <option value="2026" <?php if($anio==2026) echo 'selected';?>>2026</option>
                 </select>
             </div>
         </form>
@@ -171,11 +167,27 @@ $meses_nombres = [1=>'Ene', 2=>'Feb', 3=>'Mar', 4=>'Abr', 5=>'May', 6=>'Jun', 7=
                 <tr>
                     <td style="text-align: left; font-weight: bold; color: #444;"><?php echo $t['actividad']; ?></td>
                     <?php for($i=1; $i<=52; $i++): ?>
-                        <?php if(isset($realizados['Semanal'][$t['id']][$i])): ?>
-                            <td class="hecho">R</td>
-                        <?php else: ?>
-                            <td class="vacio">-</td>
-                        <?php endif; ?>
+                        <?php 
+                        if(isset($realizados['Semanal'][$t['id']][$i])) {
+                            echo '<td class="hecho">R</td>';
+                        } else {
+                            if ($anio < $anio_arranque || ($anio == $anio_arranque && $i < $semana_arranque)) {
+                                echo '<td class="celda-vacia"></td>';
+                            } else if ($anio < $anio_actual) {
+                                echo '<td class="vencido">X</td>';
+                            } else if ($anio > $anio_actual) {
+                                echo '<td class="programado">-</td>';
+                            } else {
+                                if ($i < $semana_actual) {
+                                    echo '<td class="vencido">X</td>';
+                                } else if ($i == $semana_actual) {
+                                    echo '<td class="pendiente">P</td>';
+                                } else {
+                                    echo '<td class="programado">-</td>';
+                                }
+                            }
+                        }
+                        ?>
                     <?php endfor; ?>
                 </tr>
                 <?php endforeach; ?>
@@ -201,11 +213,27 @@ $meses_nombres = [1=>'Ene', 2=>'Feb', 3=>'Mar', 4=>'Abr', 5=>'May', 6=>'Jun', 7=
                 <tr>
                     <td style="text-align: left; font-weight: bold; color: #444;"><?php echo $t['actividad']; ?></td>
                     <?php for($i=1; $i<=12; $i++): ?>
-                        <?php if(isset($realizados['Mensual'][$t['id']][$i])): ?>
-                            <td class="hecho">R</td>
-                        <?php else: ?>
-                            <td class="vacio">-</td>
-                        <?php endif; ?>
+                        <?php 
+                        if(isset($realizados['Mensual'][$t['id']][$i])) {
+                            echo '<td class="hecho">R</td>';
+                        } else {
+                            if ($anio < $anio_arranque || ($anio == $anio_arranque && $i < $mes_arranque)) {
+                                echo '<td class="celda-vacia"></td>';
+                            } else if ($anio < $anio_actual) {
+                                echo '<td class="vencido">X</td>';
+                            } else if ($anio > $anio_actual) {
+                                echo '<td class="programado">-</td>';
+                            } else {
+                                if ($i < $mes_actual) {
+                                    echo '<td class="vencido">X</td>';
+                                } else if ($i == $mes_actual) {
+                                    echo '<td class="pendiente">P</td>';
+                                } else {
+                                    echo '<td class="programado">-</td>';
+                                }
+                            }
+                        }
+                        ?>
                     <?php endfor; ?>
                 </tr>
                 <?php endforeach; ?>
@@ -232,11 +260,27 @@ $meses_nombres = [1=>'Ene', 2=>'Feb', 3=>'Mar', 4=>'Abr', 5=>'May', 6=>'Jun', 7=
                 <tr>
                     <td style="text-align: left; font-weight: bold; color: #444;"><?php echo $t['actividad']; ?></td>
                     <?php for($i=1; $i<=4; $i++): ?>
-                        <?php if(isset($realizados['Trimestral'][$t['id']][$i])): ?>
-                            <td class="hecho">Realizado</td>
-                        <?php else: ?>
-                            <td class="vacio">-</td>
-                        <?php endif; ?>
+                        <?php 
+                        if(isset($realizados['Trimestral'][$t['id']][$i])) {
+                            echo '<td class="hecho">Realizado</td>';
+                        } else {
+                            if ($anio < $anio_arranque || ($anio == $anio_arranque && $i < $trimestre_arranque)) {
+                                echo '<td class="celda-vacia"></td>';
+                            } else if ($anio < $anio_actual) {
+                                echo '<td class="vencido">Vencido</td>';
+                            } else if ($anio > $anio_actual) {
+                                echo '<td class="programado">-</td>';
+                            } else {
+                                if ($i < $trimestre_actual) {
+                                    echo '<td class="vencido">Vencido</td>';
+                                } else if ($i == $trimestre_actual) {
+                                    echo '<td class="pendiente">Pendiente</td>';
+                                } else {
+                                    echo '<td class="programado">-</td>';
+                                }
+                            }
+                        }
+                        ?>
                     <?php endfor; ?>
                 </tr>
                 <?php endforeach; ?>
@@ -263,11 +307,27 @@ $meses_nombres = [1=>'Ene', 2=>'Feb', 3=>'Mar', 4=>'Abr', 5=>'May', 6=>'Jun', 7=
                     <tr>
                         <td style="text-align: left; font-weight: bold; color: #444;"><?php echo $t['actividad']; ?></td>
                         <?php for($i=1; $i<=2; $i++): ?>
-                            <?php if(isset($realizados['Semestral'][$t['id']][$i])): ?>
-                                <td class="hecho">Realizado</td>
-                            <?php else: ?>
-                                <td class="vacio">-</td>
-                            <?php endif; ?>
+                            <?php 
+                            if(isset($realizados['Semestral'][$t['id']][$i])) {
+                                echo '<td class="hecho">Realizado</td>';
+                            } else {
+                                if ($anio < $anio_arranque || ($anio == $anio_arranque && $i < $semestre_arranque)) {
+                                    echo '<td class="celda-vacia"></td>';
+                                } else if ($anio < $anio_actual) {
+                                    echo '<td class="vencido">Vencido</td>';
+                                } else if ($anio > $anio_actual) {
+                                    echo '<td class="programado">-</td>';
+                                } else {
+                                    if ($i < $semestre_actual) {
+                                        echo '<td class="vencido">Vencido</td>';
+                                    } else if ($i == $semestre_actual) {
+                                        echo '<td class="pendiente">Pendiente</td>';
+                                    } else {
+                                        echo '<td class="programado">-</td>';
+                                    }
+                                }
+                            }
+                            ?>
                         <?php endfor; ?>
                     </tr>
                     <?php endforeach; ?>
@@ -290,11 +350,21 @@ $meses_nombres = [1=>'Ene', 2=>'Feb', 3=>'Mar', 4=>'Abr', 5=>'May', 6=>'Jun', 7=
                     <?php foreach($tareas['Anual'] as $t): ?>
                     <tr>
                         <td style="text-align: left; font-weight: bold; color: #444;"><?php echo $t['actividad']; ?></td>
-                        <?php if(isset($realizados['Anual'][$t['id']][1])): ?>
-                            <td class="hecho">Completado</td>
-                        <?php else: ?>
-                            <td class="vacio">-</td>
-                        <?php endif; ?>
+                        <?php 
+                        if(isset($realizados['Anual'][$t['id']][1])) {
+                            echo '<td class="hecho">Completado</td>';
+                        } else {
+                            if ($anio < $anio_arranque) {
+                                echo '<td class="celda-vacia"></td>';
+                            } else if ($anio < $anio_actual) {
+                                echo '<td class="vencido">Vencido</td>';
+                            } else if ($anio == $anio_actual) {
+                                echo '<td class="pendiente">Pendiente</td>';
+                            } else {
+                                echo '<td class="programado">-</td>';
+                            }
+                        }
+                        ?>
                     </tr>
                     <?php endforeach; ?>
                 </tbody>

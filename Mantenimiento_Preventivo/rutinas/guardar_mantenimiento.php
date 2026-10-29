@@ -7,7 +7,7 @@ if (!isset($_SESSION['nomina'])) {
     exit();
 }
 
-date_default_timezone_set('America/Mexico_City');
+date_default_timezone_set('America/Mazatlan');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $caldera = $_POST['caldera'];
@@ -74,11 +74,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         
-        echo "<script>
-            alert('¡Datos guardados! La rutina se ha bloqueado para este periodo y las próximas fechas se ajustaron al calendario real.');
-            window.location.href = '../historial.php?c=$caldera';
-        </script>";
+        echo "<script src='../../alertas.js'></script><script>exito('Datos guardados exitosamente. La rutina se ha bloqueado para este periodo.'); setTimeout(() => { window.location.href = '../historial.php?c=$caldera'; }, 2000);</script>";
     } catch (PDOException $e) {
-        echo "<script>alert('Error: " . $e->getMessage() . "'); window.history.back();</script>";
+        echo "<script src='../../alertas.js'></script><script>error('Error: " . $e->getMessage() . "'); setTimeout(() => { window.history.back(); }, 2000);</script>";
     }
 }

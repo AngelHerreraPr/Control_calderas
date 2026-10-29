@@ -1,7 +1,7 @@
 /* Estilos generales */
 body { 
     font-family: Arial, sans-serif; 
-    font-size: 10px; /* Reducimos un punto para que quepa mejor el texto largo */
+    font-size: 13px;
     margin: 0; 
     padding: 10px; 
     background: #fff; 
@@ -40,7 +40,7 @@ th, td {
     font-weight: bold; 
     width: 250px; /* Ancho fijo suficiente para los nombres largos */
     padding-left: 8px; 
-    font-size: 10px;
+    font-size: 13px;
     line-height: 1.1; /* Ajuste de interlineado */
 }
 
@@ -58,6 +58,32 @@ th, td {
     justify-content: space-between; 
     margin-top: 20px; 
     border-bottom: 2px solid #000;
+}
+
+/* Estilos para las pestañas */
+.tabs-container {
+    display: flex;
+    border-bottom: 2px solid #cbd5e1;
+    margin-bottom: 0; /* Adjust as needed, but usually 0 for tabs */
+}
+.tab-link {
+    padding: 10px 20px;
+    background: #e2e8f0;
+    border: none;
+    cursor: pointer;
+    border-radius: 8px 8px 0 0;
+    font-weight: bold;
+    transition: background 0.3s ease, color 0.3s ease;
+}
+.tab-link.active {
+    background: #19355C;
+    color: white;
+}
+.tab-content {
+    padding: 20px;
+    background: white;
+    border: 1px solid #cbd5e1;
+    border-radius: 0 0 8px 8px;
 }
 
 .seccion-texto { 

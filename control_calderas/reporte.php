@@ -1,7 +1,10 @@
 <?php
 session_start();
-date_default_timezone_set('America/Mazatlan');
-
+header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
+header("Cache-Control: post-check=0, pre-check=0", false);
+header("Pragma: no-cache");
+header("Expires: 0");
+date_default_timezone_set('America/Mexico_City');
 include("../db.php");
 
 if (!isset($_SESSION['nomina'])) {
@@ -9,8 +12,13 @@ if (!isset($_SESSION['nomina'])) {
     exit();
 }
 
-$fecha_filtro = isset($_GET['f']) ? $_GET['f'] : date('Y-m-d');
+$ahora_c = get_fecha_hora_centro();
+$fecha_filtro = isset($_GET['f']) ? $_GET['f'] : $ahora_c->format('Y-m-d');
 $caldera_filtro = isset($_GET['c']) ? $_GET['c'] : 'todas';
+
+// ==========================================
+// OPTIMIZACIÓN EXTREMA: PRE-CARGA MASIVA
+// ==========================================
 
 $config = [];
 $query_params = $db->query("SELECT parametro_slug, valor_minimo, valor_maximo FROM configuracion_parametros");
@@ -18,111 +26,187 @@ while ($r = $query_params->fetch(PDO::FETCH_ASSOC)) {
     $config[$r['parametro_slug']] = ['min' => $r['valor_minimo'], 'max' => $r['valor_maximo']];
 }
 
-$horas_columnas = [
-    "08:00",
-    "10:00",
-    "12:00",
-    "14:00",
-    "16:00",
-    "18:00",
-    "20:00",
-    "22:00",
-    "00:00",
-    "02:00",
-    "04:00",
-    "06:00"
-];
+// Caché Calderas (Día actual)
+$sql_calderas = "SELECT * FROM registros WHERE fecha = ? ORDER BY id DESC";
+$stmt_calderas = $db->prepare($sql_calderas);
+$stmt_calderas->execute([$fecha_filtro]);
+$cache_calderas = [];
 
-function getData($caldera, $hora, $campo, $fecha)
-{
-    global $db;
-    $inicio = $hora . ':00';
+foreach($stmt_calderas->fetchAll(PDO::FETCH_ASSOC) as $row) {
+    $cal = $row['caldera'];
+    $h_num = (int)substr($row['hora'], 0, 2);
+    $bloque_str = str_pad(floor($h_num / 2) * 2, 2, "0", STR_PAD_LEFT) . ":00";
+    
+    $tiene_presion = (!empty($row['presion']));
+    $es_fo = (strpos(strtoupper($row['verif_flama'] ?? ''), 'F.O.') !== false);
+    
+    if ($tiene_presion || ($es_fo && !in_array($row['hora'], ['07:00:00', '19:00:00', '08:00:00', '09:00:00', '20:00:00', '21:00:00']))) {
+        if (!isset($cache_calderas[$cal][$bloque_str])) {
+            $cache_calderas[$cal][$bloque_str] = $row;
+        }
+    }
+}
 
-    $obj_hora = DateTime::createFromFormat('H:i', $hora);
-    $obj_hora->modify('+1 hour 59 minutes');
-    $fin = $obj_hora->format('H:i') . ':59';
+// Caché de Gas (Todo el año cargado en 1 consulta)
+$fecha_dt = new DateTime($fecha_filtro);
+$anio_actual = $fecha_dt->format('Y');
+$primer_dia_mes = $fecha_dt->format('Y-m-01');
+$ultimo_dia_mes = $fecha_dt->format('Y-m-t');
 
-    // AQUÍ ESTÁ LA CORRECCIÓN MÁGICA: 
-    // Rescata el historial F.O. de Cleaver Brooks pero sigue bloqueando el Gas
-    $query = "SELECT * FROM registros 
-              WHERE caldera = :caldera 
-              AND fecha = :fecha 
-              AND hora >= :inicio AND hora <= :fin 
-              AND (
-                  (presion IS NOT NULL AND presion != '') 
-                  OR 
-                  (verif_flama = 'F.O.' AND hora NOT IN ('07:00:00', '19:00:00'))
-              )
-              ORDER BY id DESC LIMIT 1";
+$dia_semana_num = (int)$fecha_dt->format('N'); 
+$lunes_dt = clone $fecha_dt;
+if ($dia_semana_num > 1) { $lunes_dt->modify('-' . ($dia_semana_num - 1) . ' days'); }
 
-    $stmt = $db->prepare($query);
-    $stmt->execute([
-        ':caldera' => $caldera,
-        ':fecha' => $fecha,
-        ':inicio' => $inicio,
-        ':fin' => $fin
-    ]);
+$dias_semana = [];
+$nombres_dias = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+for ($i = 0; $i < 7; $i++) {
+    $clon = clone $lunes_dt;
+    if ($i > 0) $clon->modify("+$i days");
+    $dias_semana[] = [
+        'fecha' => $clon->format('Y-m-d'),
+        'label_grafica' => substr($nombres_dias[$i], 0, 3) . ' (' . $clon->format('d/m') . ')',
+        'label_tabla' => $nombres_dias[$i] . ' ' . $clon->format('d/m/Y')
+    ];
+}
 
-    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+$fecha_inicio_gas = min($dias_semana[0]['fecha'], "$anio_actual-01-01");
+$fecha_fin_gas = max($dias_semana[6]['fecha'], "$anio_actual-12-31");
 
-    if ($row) {
+// AÑADIMOS EL CAMPO NOMINA A LA CONSULTA DE GAS
+$sql_gas = "SELECT caldera, fecha, hora, control_gas, verif_flama, nomina FROM registros 
+            WHERE fecha >= ? AND fecha <= ? 
+            AND ((hora >= '07:00:00' AND hora <= '09:59:59') OR (hora >= '19:00:00' AND hora <= '21:59:59'))
+            AND (control_gas IS NOT NULL OR verif_flama = 'F.O.') ORDER BY id DESC";
+$stmt_gas = $db->prepare($sql_gas);
+$stmt_gas->execute([$fecha_inicio_gas, $fecha_fin_gas]);
+$cache_gas = [];
+
+foreach($stmt_gas->fetchAll(PDO::FETCH_ASSOC) as $row) {
+    $cal = $row['caldera'];
+    $f = $row['fecha'];
+    $turno = ((int)substr($row['hora'], 0, 2) < 12) ? 'M' : 'N';
+    if (!isset($cache_gas[$cal][$f][$turno])) {
+        $cache_gas[$cal][$f][$turno] = $row;
+    }
+}
+
+// Caché de Calentadores
+$sql_calentadores = "SELECT * FROM registros_diarios_calentadores WHERE fecha = ? ORDER BY hora ASC";
+$stmt_cal = $db->prepare($sql_calentadores);
+$stmt_cal->execute([$fecha_filtro]);
+$datos_calentadores = $stmt_cal->fetchAll(PDO::FETCH_ASSOC);
+
+$horas_columnas = ["08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "20:00", "22:00", "00:00", "02:00", "04:00", "06:00"];
+
+function getData($caldera, $hora, $campo, $fecha) {
+    global $cache_calderas, $cache_gas;
+
+    if ($campo === 'control_gas') {
+        $turno = ($hora === '06:00') ? 'M' : (($hora === '18:00') ? 'N' : null);
+        if ($turno && isset($cache_gas[$caldera][$fecha][$turno])) {
+            $row_gas = $cache_gas[$caldera][$fecha][$turno];
+            if (strpos(strtoupper($row_gas['verif_flama'] ?? ''), 'F.O.') !== false) return "F.O.";
+            return $row_gas['control_gas'] ?? '';
+        }
+        return ""; 
+    }
+
+    if (isset($cache_calderas[$caldera][$hora])) {
+        $row = $cache_calderas[$caldera][$hora];
         $flama_texto = isset($row['verif_flama']) ? (string)$row['verif_flama'] : '';
         $es_fo = (strpos(strtoupper($flama_texto), 'F.O.') !== false);
-
-        if ($es_fo && $campo !== 'hora' && $campo !== 'nomina') {
-            return "F.O.";
-        }
-
-        if (isset($row[$campo]) && $row[$campo] !== "") {
-            return $row[$campo];
-        }
+        if ($es_fo && $campo !== 'hora' && $campo !== 'nomina') return "F.O.";
+        if (isset($row[$campo]) && $row[$campo] !== "") return $row[$campo];
     }
     return "";
 }
 
-function color($v, $min, $max, $tipo = 'rango')
-{
+function color($v, $min, $max, $tipo = 'rango') {
     if ($v === "" || $v === null) return "";
-    if ($v === "F.O.") return "background-color: #fff3cd !important; color: #856404 !important; font-weight: bold;";
-
-    $ok = "background-color: #d4edda !important; color: #155724 !important;";
-    $err = "background-color: #f8d7da !important; color: #721c24 !important;";
+    if ($v === "F.O.") return "background-color: #e49a32 !important; border: 1px solid #c47b1c !important; color: #ffffff !important; font-weight: bold;";
+    $ok = "background-color: #2e8b57 !important; border: 1px solid #257447 !important; color: #ffffff !important; font-weight: bold;";
+    $err = "background-color: #c94436 !important; border: 1px solid #a9362c !important; color: #ffffff !important; font-weight: bold;";
     if ($tipo == 'rango') return ($v >= $min && $v <= $max) ? $ok : $err;
     if ($tipo == 'igual') return ($v == $min) ? $ok : $err;
     if ($tipo == 'menor') return ($v <= $max) ? $ok : $err;
 }
 
-function colorTexto($v)
-{
+function colorTexto($v) {
     if ($v === "" || $v === null) return "";
-    if ($v === "F.O.") return "background-color: #fff3cd !important; color: #856404 !important; font-weight: bold;";
-
-    $ok_vals = ["OK", "Sin Fugas", "Ninguna"];
-    $err_vals = ["Falla", "Con Fugas", "Activas"];
-
-    $ok = "background-color: #d4edda !important; color: #155724 !important; font-weight: bold;";
-    $err = "background-color: #f8d7da !important; color: #721c24 !important; font-weight: bold;";
-
+    if ($v === "F.O.") return "background-color: #e49a32 !important; border: 1px solid #c47b1c !important; color: #ffffff !important; font-weight: bold;";
+    $ok_vals = ["OK", "Sin Fugas", "Ninguna", "Realizada", "SI", "Sí", "si", "sí"];
+    $err_vals = ["Falla", "Con Fugas", "Activas", "No Realizada", "NO", "No", "no"];
+    $ok = "background-color: #2e8b57 !important; border: 1px solid #257447 !important; color: #ffffff !important; font-weight: bold;";
+    $err = "background-color: #c94436 !important; border: 1px solid #a9362c !important; color: #ffffff !important; font-weight: bold;";
     if (in_array($v, $ok_vals)) return $ok;
     if (in_array($v, $err_vals)) return $err;
+    if ($v === "No Aplica" || $v === "N/A") return "background-color: #f1f5f9 !important; color: #64748b !important;";
     return "";
 }
 ?>
 
 <!DOCTYPE html>
 <html lang="es">
-
 <head>
     <meta charset="UTF-8">
     <title>Reporte Bitácora Calderas</title>
-    <link rel="stylesheet" href="reporte.css">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <link rel="stylesheet" href="reporte.css?v=<?php echo time(); ?>">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-</head>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
 
+    <style>
+        .doc-header { width: 100%; border-collapse: collapse; margin-bottom: 20px; background-color: white; }
+        .doc-header td { border: 1px solid #000; text-align: center; vertical-align: middle; font-family: Arial, sans-serif; padding: 0; }
+        .doc-header-logo { width: 20%; padding: 10px !important; }
+        .doc-header-logo img { max-width: 120px; height: auto; }
+        .doc-header-title { width: 50%; font-size: 16px; font-weight: bold; text-transform: uppercase; }
+        .doc-header-meta { width: 30%; padding: 0 !important; }
+        .doc-header-meta table { width: 100%; border-collapse: collapse; height: 100%; margin: 0; }
+        .doc-header-meta table td { border: none; border-bottom: 1px solid #000; text-align: left; padding: 4px 8px; font-size: 11px; font-weight: bold; }
+        .doc-header-meta table tr:last-child td { border-bottom: none; }
+        .title-caldera { font-size: 15px; font-weight: bold; margin-bottom: 5px; display: flex; justify-content: space-between; }
+        th, td { font-size: 13.5px; }
+        
+        .param-name {
+            text-align: left; background: #f9f9f9 !important; font-weight: bold;
+            width: 245px; max-width: 245px; padding: 5px 8px !important; font-size: 13px !important; line-height: 1.25;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+
+        .rangos-wrap {
+            float: right; display: inline-flex; gap: 4px; margin-left: 6px;
+        }
+        .rango-verde {
+            background: #d4edda; color: #155724; border: 1px solid #c3e6cb;
+            padding: 1px 5px; border-radius: 4px; font-size: 9px; font-weight: bold;
+        }
+        .rango-rojo {
+            background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb;
+            padding: 1px 5px; border-radius: 4px; font-size: 9px; font-weight: bold;
+        }
+        .badge-info-gas {
+            display: block; font-size: 9px; color: #555; background: #f1f5f9; 
+            padding: 3px 5px; border-radius: 4px; border: 1px solid #e2e8f0; 
+            margin-top: 4px; font-weight: normal; white-space: nowrap;
+        }
+        
+        @media print {
+            body { zoom: 0.65; margin: 0 !important; padding: 0 !important; -webkit-print-color-adjust: exact; }
+            @page { size: landscape; margin: 5mm; }
+            .tabs-container, .no-print { display: none !important; }
+            .seccion-impresion { page-break-inside: avoid !important; break-inside: avoid !important; page-break-after: auto; width: 100%; margin-bottom: 15px; }
+            table { font-size: 7.5px !important; line-height: 1 !important; width: 100% !important; table-layout: auto !important; }
+            th, td { padding: 2px !important; white-space: nowrap !important; }
+            .param-name { white-space: normal !important; overflow: visible !important; text-overflow: unset !important; }
+        }
+    </style>
+</head>
 <body>
 
-    <div class="no-print">
+    <div class="no-print" style="display: flex; gap: 15px; align-items: center; width: 100%; margin-bottom: 20px;">
         <form method="GET" style="display: flex; gap: 15px; align-items: center; width: 100%;">
             <div>
                 <b>Fecha:</b>
@@ -136,252 +220,522 @@ function colorTexto($v)
                     <option value="Caldera Cleaver Brooks" <?php if ($caldera_filtro == 'Caldera Cleaver Brooks') echo 'selected'; ?>>Solo Cleaver</option>
                 </select>
             </div>
-            <button type="button" onclick="window.print()">Imprimir Hoja</button>
+            <button type="button" onclick="window.print()">Imprimir Selección</button>
             <a href="menu.php" style="margin-left:auto; text-decoration: none; color: #1a73e8; font-weight: bold; border: 1px solid #1a73e8; padding: 5px 10px; border-radius: 4px;">⬅ Volver al Menú</a>
         </form>
     </div>
 
-    <?php
-    $calderas_a_mostrar = ($caldera_filtro == 'todas') ? ["Caldera Myrggo", "Caldera Cleaver Brooks"] : [$caldera_filtro];
-
-    $datos_grafica_gas = [];
-
-    foreach ($calderas_a_mostrar as $cal):
-    ?>
-        <div class="title-caldera">
-            <span> <?php echo $cal; ?></span>
-            <span>Fecha: <?php echo $fecha_filtro; ?></span>
-        </div>
-
-        <table>
-            <tr class="header-blue">
-                <th style="border:none;">Parámetros / Horas</th>
-                <?php foreach ($horas_columnas as $h) echo "<th>$h</th>"; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name" style="color: #555; font-size: 10px;">Hora real de captura</td>
-                <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'hora', $fecha_filtro); ?>
-                    <td style="color: #1a73e8; font-size: 10px; font-weight: bold;"><?php echo $v; ?></td>
-                <?php endforeach; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name">Nomina de capturista</td>
-                <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'nomina', $fecha_filtro); ?>
-                    <td style="color: #1a73e8; font-size: 10px; font-weight: bold;"><?php echo $v; ?></td>
-                <?php endforeach; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name">Presion Vapor (<?php echo $config['presion']['min']; ?> - <?php echo $config['presion']['max']; ?> bar)</td>
-                <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'presion', $fecha_filtro); ?>
-                    <td style="<?php echo color($v, $config['presion']['min'], $config['presion']['max']); ?>"><?php echo $v; ?></td>
-                <?php endforeach; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name">Nivel agua Caldera (<?php echo $config['nivel_caldera']['min']; ?> - <?php echo $config['nivel_caldera']['max']; ?>%)</td>
-                <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'nivel_caldera', $fecha_filtro); ?>
-                    <td style="<?php echo color($v, $config['nivel_caldera']['min'], $config['nivel_caldera']['max']); ?>"><?php echo $v; ?></td>
-                <?php endforeach; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name">Nivel agua Tqe condensados (<?php echo $config['nivel_condensados']['min']; ?> - <?php echo $config['nivel_condensados']['max']; ?>%)</td>
-                <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'nivel_condensados', $fecha_filtro); ?>
-                    <td style="<?php echo color($v, $config['nivel_condensados']['min'], $config['nivel_condensados']['max']); ?>"><?php echo $v; ?></td>
-                <?php endforeach; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name">Temp Agua alimentacion (<?php echo $config['temp_agua']['min']; ?> - <?php echo $config['temp_agua']['max']; ?> °C)</td>
-                <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'temp_agua', $fecha_filtro); ?>
-                    <td style="<?php echo color($v, $config['temp_agua']['min'], $config['temp_agua']['max']); ?>"><?php echo $v; ?></td>
-                <?php endforeach; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name">SDD (<?php echo $config['sdd']['min']; ?> - <?php echo $config['sdd']['max']; ?> ppm)</td>
-                <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'sdd', $fecha_filtro); ?>
-                    <td style="<?php echo color($v, $config['sdd']['min'], $config['sdd']['max']); ?>"><?php echo $v; ?></td>
-                <?php endforeach; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name">pH (<?php echo $config['ph']['min']; ?> - <?php echo $config['ph']['max']; ?>)</td>
-                <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'ph', $fecha_filtro); ?>
-                    <td style="<?php echo color($v, $config['ph']['min'], $config['ph']['max']); ?>"><?php echo $v; ?></td>
-                <?php endforeach; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name">Dureza (<?php echo $config['dureza']['max']; ?> ppm)</td>
-                <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'dureza', $fecha_filtro); ?>
-                    <td style="<?php echo color($v, $config['dureza']['max'], 0, 'igual'); ?>"><?php echo $v; ?></td>
-                <?php endforeach; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name">Conductividad (< <?php echo $config['conductividad']['max']; ?> µS/cm)</td>
-                        <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'conductividad', $fecha_filtro); ?>
-                <td style="<?php echo color($v, 0, $config['conductividad']['max'], 'menor'); ?>"><?php echo $v; ?></td>
-            <?php endforeach; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name">Oxígeno disuelto (< <?php echo $config['oxigeno']['max']; ?> ppm)</td>
-                        <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'oxigeno', $fecha_filtro); ?>
-                <td style="<?php echo color($v, 0, $config['oxigeno']['max'], 'menor'); ?>"><?php echo $v; ?></td>
-            <?php endforeach; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name seccion-texto">Verificar Flama / Combustión</td>
-                <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'verif_flama', $fecha_filtro); ?>
-                    <td style="<?php echo colorTexto($v); ?>"><?php echo $v; ?></td>
-                <?php endforeach; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name seccion-texto">Revisar Fugas de Gas / Vapor</td>
-                <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'verif_fugas', $fecha_filtro); ?>
-                    <td style="<?php echo colorTexto($v); ?>"><?php echo $v; ?></td>
-                <?php endforeach; ?>
-            </tr>
-
-            <tr>
-                <td class="param-name seccion-texto">Verificar Alarmas Activas</td>
-                <?php foreach ($horas_columnas as $h): $v = getData($cal, $h, 'verif_alarmas', $fecha_filtro); ?>
-                    <td style="<?php echo colorTexto($v); ?>"><?php echo $v; ?></td>
-                <?php endforeach; ?>
-            </tr>
-        </table>
-
-        <div style="background-color: #e3f2fd; padding: 12px; border: 2px solid #0d47a1; border-radius: 8px; margin-bottom: 40px; display: flex; justify-content: space-around; align-items: center; font-family: sans-serif;">
-            <?php
-            $q_manana = $db->prepare("SELECT control_gas, verif_flama FROM registros WHERE caldera = ? AND fecha = ? AND hora >= '07:00:00' AND hora <= '08:59:59' AND (control_gas IS NOT NULL OR (verif_flama = 'F.O.' AND (presion IS NULL OR presion = ''))) ORDER BY id DESC LIMIT 1");
-            $q_manana->execute([$cal, $fecha_filtro]);
-            $row_m = $q_manana->fetch(PDO::FETCH_ASSOC);
-
-            $q_noche = $db->prepare("SELECT control_gas, verif_flama FROM registros WHERE caldera = ? AND fecha = ? AND hora >= '19:00:00' AND hora <= '20:59:59' AND (control_gas IS NOT NULL OR (verif_flama = 'F.O.' AND (presion IS NULL OR presion = ''))) ORDER BY id DESC LIMIT 1");
-            $q_noche->execute([$cal, $fecha_filtro]);
-            $row_n = $q_noche->fetch(PDO::FETCH_ASSOC);
-
-            $es_fo_m = ($row_m && strpos(strtoupper($row_m['verif_flama'] ?? ''), 'F.O.') !== false);
-            $gas_manana_str = $es_fo_m ? "F.O." : ($row_m ? $row_m['control_gas'] : null);
-            $val_m = ($row_m && is_numeric($row_m['control_gas'])) ? (float)$row_m['control_gas'] : 0;
-
-            $es_fo_n = ($row_n && strpos(strtoupper($row_n['verif_flama'] ?? ''), 'F.O.') !== false);
-            $gas_noche_str = $es_fo_n ? "F.O." : ($row_n ? $row_n['control_gas'] : null);
-            $val_n = ($row_n && is_numeric($row_n['control_gas'])) ? (float)$row_n['control_gas'] : 0;
-
-            $consumo_dia = (!$es_fo_m && !$es_fo_n && $gas_manana_str !== null && $gas_noche_str !== null) ? ($val_n - $val_m) : 0;
-
-            $lbl_m = ($gas_manana_str === "F.O.") ? "<span style='color:#d35400;'>FUERA DE OPERACIÓN</span>" : ($gas_manana_str !== null ? $gas_manana_str . " m³" : "<span style='color:#999; font-size:14px;'>-- Pendiente --</span>");
-
-            $lbl_n = ($gas_noche_str === "F.O.") ? "<span style='color:#d35400;'>FUERA DE OPERACIÓN</span>" : ($gas_noche_str !== null ? $gas_noche_str . " m³" : "<span style='color:#999; font-size:14px;'>-- Pendiente --</span>");
-
-            $datos_grafica_gas[$cal] = [
-                '7am' => ($gas_manana_str !== null && !$es_fo_m) ? $val_m : "null",
-                '7pm' => ($gas_noche_str !== null && !$es_fo_n) ? $val_n : "null"
-            ];
-            ?>
-            <div style="font-size: 16px; color: #0d47a1;">
-                <i class="fas fa-gas-pump"></i> <b style="text-transform: uppercase;">Control de Gas Diario</b>
-            </div>
-            <div style="font-size: 14px;">
-                Lectura <b>7:00 AM</b>:<br>
-                <span style="font-size: 18px; color: #1a73e8; font-weight: bold;"><?php echo $lbl_m; ?></span>
-            </div>
-            <div style="font-size: 14px;">
-                Lectura <b>7:00 PM</b>:<br>
-                <span style="font-size: 18px; color: #1a73e8; font-weight: bold;"><?php echo $lbl_n; ?></span>
-            </div>
-            <div style="font-size: 14px; text-align: center;">
-                Consumo (Turno Día):<br>
-                <span style="font-size: 20px; color: #c62828; font-weight: bold; background: #ffebee; padding: 2px 10px; border-radius: 5px;"><?php echo number_format($consumo_dia, 2); ?> m³</span>
-            </div>
-        </div>
-    <?php endforeach; ?>
-
-    <div class="no-print" style="padding: 30px; text-align: center; margin-top: 40px; border-top: 2px solid #2c3e50;">
-        <h3 style="color: #2c3e50;">📈 Gráfica de Consumo de Gas (Turno Día) - <?php echo $fecha_filtro; ?></h3>
-        <div style="position: relative; height:350px; width:100%; max-width: 800px; margin: 0 auto;">
-            <canvas id="gasChart"></canvas>
-        </div>
+   <div class="tabs-container no-print" style="margin-bottom: 20px;">
+        <button class="tab-link active" onclick="abrirReporte(event, 'Calderas')">Reporte Calderas</button>
+        <button class="tab-link" onclick="abrirReporte(event, 'Calentadores')">Reporte Calentadores</button>
+        <button class="tab-link" onclick="abrirReporte(event, 'Gas')">Reporte de Gas</button>
     </div>
 
-    <script>
-        const ctx = document.getElementById('gasChart').getContext('2d');
+<!-- ============================================== -->
+<!-- PESTAÑA 1: CALDERAS                            -->
+<!-- ============================================== -->
+<div id="Calderas" class="tab-content" style="display:block;">
+    <?php
+    $calderas_a_mostrar = [];
+    if ($caldera_filtro == 'todas') {
+        $calderas_a_mostrar = ['Caldera Myrggo', 'Caldera Cleaver Brooks'];
+    } else if ($caldera_filtro != '') {
+        $calderas_a_mostrar = [$caldera_filtro];
+    }
 
-        const gradientBlue = ctx.createLinearGradient(0, 0, 0, 400);
-        gradientBlue.addColorStop(0, 'rgba(26, 115, 232, 0.6)');
-        gradientBlue.addColorStop(1, 'rgba(26, 115, 232, 0.1)');
+    $parametros_caldera = [
+        ['slug' => 'hora', 'nombre' => 'Hora del Registro', 'tipo' => 'info'],
+        ['slug' => 'nomina', 'nombre' => 'Registrado por', 'tipo' => 'info'],
+        ['slug' => 'presion', 'nombre' => 'Presión de Vapor (bar)', 'tipo' => 'rango', 'config_slug' => 'presion'],
+        ['slug' => 'nivel_caldera', 'nombre' => 'Nivel agua Caldera (%)', 'tipo' => 'rango', 'config_slug' => 'nivel_caldera'],
+        ['slug' => 'nivel_condensados', 'nombre' => 'Nivel Tqe condensados (%)', 'tipo' => 'rango', 'config_slug' => 'nivel_condensados'],
+        ['slug' => 'temp_agua', 'nombre' => 'Temp Agua alimentación (°C)', 'tipo' => 'rango', 'config_slug' => 'temp_agua'],
+        ['slug' => 'sdd', 'nombre' => 'SDD (ppm)', 'tipo' => 'rango', 'config_slug' => 'sdd'],
+        ['slug' => 'ph', 'nombre' => 'pH', 'tipo' => 'rango', 'config_slug' => 'ph'],
+        ['slug' => 'dureza', 'nombre' => 'Dureza (ppm)', 'tipo' => 'igual', 'config_slug' => 'dureza'],
+        ['slug' => 'conductividad', 'nombre' => 'Conductividad (µS/cm)', 'tipo' => 'menor', 'config_slug' => 'conductividad'],
+        ['slug' => 'oxigeno', 'nombre' => 'Oxígeno disuelto (ppm)', 'tipo' => 'menor', 'config_slug' => 'oxigeno'],
+        ['slug' => 'verif_flama', 'nombre' => 'Verif. Flama / Combustión', 'tipo' => 'texto'],
+        ['slug' => 'verif_fugas', 'nombre' => 'Verif. Fugas Gas / Vapor', 'tipo' => 'texto'],
+        ['slug' => 'verif_alarmas', 'nombre' => 'Verif. Alarmas Activas', 'tipo' => 'texto'],
+        ['slug' => 'purga_realizada', 'nombre' => 'Purga Realizada (8, 12 y 4)', 'tipo' => 'texto'],
+    ];
 
-        const gradientOrange = ctx.createLinearGradient(0, 0, 0, 400);
-        gradientOrange.addColorStop(0, 'rgba(230, 81, 0, 0.8)');
-        gradientOrange.addColorStop(1, 'rgba(230, 81, 0, 0.2)');
-        
+    foreach ($calderas_a_mostrar as $caldera_nombre) {
+        echo "<div class='seccion-impresion'>";
+        echo "
+        <table class='doc-header'>
+            <tr>
+                <td class='doc-header-logo'><img src='../Logo Progel_small.jpg' alt='Progel'></td>
+                <td class='doc-header-title'>BITÁCORA DIARIA DE CALDERAS VAPOR</td>
+                <td class='doc-header-meta'>
+                    <table>
+                        <tr><td>Codigo: MAN F 029</td></tr>
+                        <tr><td>Revisión: 000</td></tr>
+                        <tr><td>Fecha de Revisión: 13-JUL-26</td></tr>
+                        <tr><td>Fecha de Emisión: 14-JUL-26</td></tr>
+                        <tr><td>Página: 1 de 1</td></tr>
+                    </table>
+                </td>
+            </tr>
+        </table>";
+        echo "<div class='title-caldera'><span>Equipo: {$caldera_nombre}</span><span>Fecha: {$fecha_filtro}</span></div>";
+        echo "<table>";
+        echo "<thead><tr class='header-blue'><th>Parámetro</th><th style='background-color:#2e8b57 !important; border:1px solid #257447 !important; color:white !important;'>✓ Rango OK</th><th style='background-color:#c94436 !important; border:1px solid #a9362c !important; color:white !important;'>✕ Fuera Rango</th>";
+        foreach ($horas_columnas as $hora) {
+            echo "<th>{$hora}</th>";
+        }
+        echo "</tr></thead><tbody>";
 
-        const gasChart = new Chart(ctx, {
-            type: 'bar',
-            data: {
-        labels: [<?php foreach($calderas_a_mostrar as $cal) echo "'$cal',"; ?>],
-        datasets: [{
-            label: 'Consumo del Turno (m³)',
-            data: [
-                <?php 
-                foreach ($calderas_a_mostrar as $cal) {
-                    $val_m = (float)$datos_grafica_gas[$cal]['7am'];
-                    $val_n = (float)$datos_grafica_gas[$cal]['7pm'];
-                    echo ($val_n - $val_m) . ",";
+        foreach ($parametros_caldera as $p) {
+            if ($p['slug'] == 'verif_flama') {
+                echo "<tr><td colspan='15' class='seccion-texto'>Verificaciones de Seguridad de Turno</td></tr>";
+            }
+            if ($p['slug'] == 'purga_realizada') {
+                echo "<tr><td colspan='15' class='seccion-texto' style='background-color: #e0f2fe; color: #0369a1; font-weight: bold;'>Control de Purgas</td></tr>";
+            }
+            $txt_verde_cal = '';
+            $txt_rojo_cal = '';
+            if ($p['tipo'] !== 'info' && $p['tipo'] !== 'texto' && isset($config[$p['config_slug']])) {
+                $c_r = $config[$p['config_slug']];
+                $v_min = (float)$c_r['min'];
+                $v_max = (float)$c_r['max'];
+                if ($p['tipo'] === 'rango') {
+                    $txt_verde_cal = "{$v_min} - {$v_max}";
+                    $txt_rojo_cal = "<{$v_min} ó >{$v_max}";
+                } elseif ($p['tipo'] === 'igual') {
+                    $txt_verde_cal = "= {$v_max}";
+                    $txt_rojo_cal = "≠ {$v_max}";
+                } elseif ($p['tipo'] === 'menor') {
+                    $txt_verde_cal = "≤ {$v_max}";
+                    $txt_rojo_cal = "> {$v_max}";
                 }
-                ?>
-            ],
-            backgroundColor: [gradientBlue, gradientOrange],
-            borderColor: ['#0d47a1', '#bf360c'],
-            borderWidth: 2,
-            borderRadius: 15, // Bordes muy redondeados para estilo moderno
-            borderSkipped: false,
-            barThickness: 60 // Barras más gruesas y sólidas
-        }]
-    },
-    options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-            legend: { display: false },
-            tooltip: {
-                backgroundColor: '#2c3e50',
-                titleFont: { size: 16 },
-                bodyFont: { size: 14 },
-                callbacks: {
-                    label: function(context) {
-                        return ' Consumo: ' + context.parsed.y + ' m³';
+            } elseif ($p['tipo'] === 'texto') {
+                $mapa_ok = ['verif_flama' => 'OK', 'verif_fugas' => 'Sin Fugas', 'verif_alarmas' => 'Ninguna', 'purga_realizada' => 'SI'];
+                $mapa_err = ['verif_flama' => 'Falla', 'verif_fugas' => 'Con Fugas', 'verif_alarmas' => 'Activas', 'purga_realizada' => 'NO'];
+                $txt_verde_cal = $mapa_ok[$p['slug']] ?? '';
+                $txt_rojo_cal = $mapa_err[$p['slug']] ?? '';
+            }
+            $estilo_col_ok = ($txt_verde_cal !== '') ? "background-color: #2e8b57 !important; border: 1px solid #257447 !important; color: #ffffff !important; font-weight: bold; font-size: 13px;" : "background-color: #f9f9f9 !important; color: #999;";
+            $estilo_col_err = ($txt_rojo_cal !== '') ? "background-color: #c94436 !important; border: 1px solid #a9362c !important; color: #ffffff !important; font-weight: bold; font-size: 13px;" : "background-color: #f9f9f9 !important; color: #999;";
+            echo "<tr><td class='param-name' title='".htmlspecialchars($p['nombre'])."'>{$p['nombre']}</td><td style='{$estilo_col_ok}'>" . ($txt_verde_cal !== '' ? $txt_verde_cal : '-') . "</td><td style='{$estilo_col_err}'>" . ($txt_rojo_cal !== '' ? $txt_rojo_cal : '-') . "</td>";
+            foreach ($horas_columnas as $hora) {
+                $valor = getData($caldera_nombre, $hora, $p['slug'], $fecha_filtro);
+                $estilo = '';
+                if ($p['tipo'] !== 'info' && $p['tipo'] !== 'texto' && isset($config[$p['config_slug']])) {
+                    $cfg = $config[$p['config_slug']];
+                    $min_val = ($p['tipo'] === 'igual') ? $cfg['max'] : $cfg['min'];
+                    $estilo = color($valor, $min_val, $cfg['max'], $p['tipo']);
+                } elseif ($p['tipo'] === 'texto') {
+                    $estilo = colorTexto($valor);
+                }
+                echo "<td style='{$estilo}'>{$valor}</td>";
+            }
+            echo "</tr>";
+        }
+        echo "</tbody></table></div>";
+    }
+    ?>
+</div>
+
+<!-- ============================================== -->
+<!-- PESTAÑA 2: CALENTADORES                        -->
+<!-- ============================================== -->
+<div id="Calentadores" class="tab-content" style="display:none;">
+    <?php
+    $datos_calentadores_pivot = [];
+    foreach ($datos_calentadores as $row) {
+        $equipo = $row['equipo'];
+        $hora_registro = substr($row['hora'], 0, 2);
+        $hora_bloque = str_pad(floor((int)$hora_registro / 2) * 2, 2, "0", STR_PAD_LEFT) . ":00";
+        $datos_calentadores_pivot[$equipo][$hora_bloque] = $row;
+    }
+
+    $config_calentadores = [
+        'CALENTADOR KEWANEE L3S-300-GO' => [
+            'presion_trabajo' => ['tipo' => 'igual', 'min' => 1, 'max' => 1],
+            'temperatura'     => ['tipo' => 'igual', 'min' => 100, 'max' => 100],
+            'ph_alimentacion' => ['tipo' => 'rango', 'min' => 8.5, 'max' => 9.5],
+            'ph_caldera'      => ['tipo' => 'rango', 'min' => 10.5, 'max' => 11.5],
+            'dureza'          => ['tipo' => 'igual', 'min' => 0, 'max' => 0],
+            'tds'             => ['tipo' => 'rango', 'min' => 1000, 'max' => 1500],
+            'sulfitos'        => ['tipo' => 'rango', 'min' => 20, 'max' => 40],
+            'fosfatos'        => ['tipo' => 'rango', 'min' => 30, 'max' => 60],
+            'oxigeno'         => ['tipo' => 'menor', 'min' => null, 'max' => 0.007],
+        ],
+        'CALENTADOR CLEAVER BROOKS CB400-300' => [
+            'presion_trabajo' => ['tipo' => 'igual', 'min' => 2, 'max' => 2],
+            'temperatura'     => ['tipo' => 'igual', 'min' => 100, 'max' => 100],
+            'ph_alimentacion' => ['tipo' => 'rango', 'min' => 8.5, 'max' => 9.5],
+            'ph_caldera'      => ['tipo' => 'rango', 'min' => 10.5, 'max' => 11.5],
+            'dureza'          => ['tipo' => 'igual', 'min' => 0, 'max' => 0],
+            'tds'             => ['tipo' => 'rango', 'min' => 1000, 'max' => 1500],
+            'sulfitos'        => ['tipo' => 'rango', 'min' => 20, 'max' => 40],
+            'fosfatos'        => ['tipo' => 'rango', 'min' => 30, 'max' => 60],
+            'oxigeno'         => ['tipo' => 'menor', 'min' => null, 'max' => 0.007],
+        ]
+    ];
+
+    $parametros_calentador = [
+        ['slug' => 'hora', 'nombre' => 'Hora del Registro', 'tipo' => 'info'],
+        ['slug' => 'nomina', 'nombre' => 'Registrado por', 'tipo' => 'info'],
+        ['slug' => 'presion_trabajo', 'nombre' => 'Presión de Trabajo (kg/cm²)', 'tipo' => 'igual', 'config_slug' => 'presion_trabajo'],
+        ['slug' => 'temperatura', 'nombre' => 'Temperatura del agua (°C)', 'tipo' => 'igual', 'config_slug' => 'temperatura'],
+        ['slug' => 'ph_alimentacion', 'nombre' => 'pH Agua de Alimentación', 'tipo' => 'rango', 'config_slug' => 'ph_alimentacion'],
+        ['slug' => 'ph_caldera', 'nombre' => 'pH Agua de Caldera', 'tipo' => 'rango', 'config_slug' => 'ph_caldera'],
+        ['slug' => 'dureza', 'nombre' => 'Dureza Total (ppm)', 'tipo' => 'igual', 'config_slug' => 'dureza'],
+        ['slug' => 'tds', 'nombre' => 'Sólidos Disueltos (TDS)', 'tipo' => 'rango', 'config_slug' => 'tds'],
+        ['slug' => 'sulfitos', 'nombre' => 'Sulfitos Residuales (ppm)', 'tipo' => 'rango', 'config_slug' => 'sulfitos'],
+        ['slug' => 'fosfatos', 'nombre' => 'Fosfatos Residuales (ppm)', 'tipo' => 'rango', 'config_slug' => 'fosfatos'],
+        ['slug' => 'oxigeno', 'nombre' => 'Oxígeno Disuelto (ppm)', 'tipo' => 'menor', 'config_slug' => 'oxigeno'],
+    ];
+
+    $calentadores_definidos = [
+        'CALENTADOR KEWANEE L3S-300-GO',
+        'CALENTADOR CLEAVER BROOKS CB400-300'
+    ];
+
+    if (!function_exists('getDataCalentador')) {
+        function getDataCalentador($equipo, $hora_columna, $campo, $datos_pivot) {
+            if (isset($datos_pivot[$equipo][$hora_columna])) {
+                $registro_del_bloque = $datos_pivot[$equipo][$hora_columna];
+                $es_fo = (isset($registro_del_bloque['presion_trabajo']) && (float)$registro_del_bloque['presion_trabajo'] == 0 &&
+                          isset($registro_del_bloque['temperatura'])     && (float)$registro_del_bloque['temperatura'] == 0 &&
+                          isset($registro_del_bloque['tds'])             && (float)$registro_del_bloque['tds'] == 0);
+                if ($es_fo && $campo !== 'hora' && $campo !== 'nomina') { return "F.O."; }
+                if (isset($registro_del_bloque[$campo])) {
+                    $valor = $registro_del_bloque[$campo];
+                    if ($campo === 'hora') { return substr($valor, 0, 5); }
+                    return htmlspecialchars($valor);
+                }
+            }
+            return "";
+        }
+    }
+
+    foreach ($calentadores_definidos as $calentador_nombre) {
+        echo "<div class='seccion-impresion'>";
+        echo "
+        <table class='doc-header'>
+            <tr>
+                <td class='doc-header-logo'><img src='../Logo Progel_small.jpg' alt='Progel'></td>
+                <td class='doc-header-title'>BITÁCORA DIARIA DE CALENTADORES DE AGUA</td>
+                <td class='doc-header-meta'>
+                    <table>
+                        <tr><td>Codigo: MAN F 027</td></tr>
+                        <tr><td>Revisión: 000</td></tr>
+                        <tr><td>Fecha de Revisión: 13-JUL-26</td></tr>
+                        <tr><td>Fecha de Emisión: 14-JUL-26</td></tr>
+                        <tr><td>Página: 1 de 1</td></tr>
+                    </table>
+                </td>
+            </tr>
+        </table>";
+        echo "<div class='title-caldera'><span>Equipo: {$calentador_nombre}</span><span>Fecha: {$fecha_filtro}</span></div>";
+        echo "<table><thead><tr class='header-blue'><th>Parámetro</th><th style='background-color:#2e8b57 !important; border:1px solid #257447 !important; color:white !important;'>✓ Rango OK</th><th style='background-color:#c94436 !important; border:1px solid #a9362c !important; color:white !important;'>✕ Fuera Rango</th>";
+        foreach ($horas_columnas as $hora) { echo "<th>{$hora}</th>"; }
+        echo "</tr></thead><tbody>";
+
+        if (isset($datos_calentadores_pivot[$calentador_nombre])) {
+            foreach ($parametros_calentador as $p) {
+                $txt_verde_calent = '';
+                $txt_rojo_calent = '';
+                if ($p['tipo'] !== 'info' && isset($config_calentadores[$calentador_nombre][$p['config_slug']])) {
+                    $c_rc = $config_calentadores[$calentador_nombre][$p['config_slug']];
+                    $v_min_c = (float)$c_rc['min'];
+                    $v_max_c = (float)$c_rc['max'];
+                    if ($p['tipo'] === 'rango') {
+                        $txt_verde_calent = "{$v_min_c} - {$v_max_c}";
+                        $txt_rojo_calent = "<{$v_min_c} ó >{$v_max_c}";
+                    } elseif ($p['tipo'] === 'igual') {
+                        $txt_verde_calent = "= {$v_max_c}";
+                        $txt_rojo_calent = "≠ {$v_max_c}";
+                    } elseif ($p['tipo'] === 'menor') {
+                        $txt_verde_calent = "≤ {$v_max_c}";
+                        $txt_rojo_calent = "> {$v_max_c}";
+                    }
+                }
+                $estilo_col_ok_c = ($txt_verde_calent !== '') ? "background-color: #2e8b57 !important; border: 1px solid #257447 !important; color: #ffffff !important; font-weight: bold; font-size: 13px;" : "background-color: #f9f9f9 !important; color: #999;";
+                $estilo_col_err_c = ($txt_rojo_calent !== '') ? "background-color: #c94436 !important; border: 1px solid #a9362c !important; color: #ffffff !important; font-weight: bold; font-size: 13px;" : "background-color: #f9f9f9 !important; color: #999;";
+                echo "<tr><td class='param-name' title='".htmlspecialchars($p['nombre'])."'>" . htmlspecialchars($p['nombre']) . "</td><td style='{$estilo_col_ok_c}'>" . ($txt_verde_calent !== '' ? $txt_verde_calent : '-') . "</td><td style='{$estilo_col_err_c}'>" . ($txt_rojo_calent !== '' ? $txt_rojo_calent : '-') . "</td>";
+                foreach ($horas_columnas as $hora) {
+                    $valor = getDataCalentador($calentador_nombre, $hora, $p['slug'], $datos_calentadores_pivot);
+                    $estilo = '';
+                    if ($p['tipo'] !== 'info' && isset($config_calentadores[$calentador_nombre][$p['config_slug']])) {
+                        $cfg = $config_calentadores[$calentador_nombre][$p['config_slug']];
+                        $min_val_param = ($p['tipo'] === 'igual') ? $cfg['max'] : $cfg['min'];
+                        $estilo = color($valor, $min_val_param, $cfg['max'], $p['tipo']);
+                    }
+                    echo "<td style='{$estilo}'>{$valor}</td>";
+                }
+                echo "</tr>";
+            }
+        } else {
+            $colspan = count($horas_columnas) + 3;
+            echo "<tr><td colspan='{$colspan}' style='text-align:center; color:#666; padding: 20px;'>No hay registros para este equipo en la fecha seleccionada.</td></tr>";
+        }
+        echo "</tbody></table></div>";
+    }
+    ?>
+</div>
+
+<!-- ============================================== -->
+<!-- PESTAÑA 3: GAS (SEMANAL, MENSUAL Y ANUAL)      -->
+<!-- ============================================== -->
+<div id="Gas" class="tab-content" style="display:none;">
+    <div class="no-print" style="margin-bottom: 20px; display: flex; gap: 10px;">
+        <button type="button" id="btnSemanal" onclick="alternarVistaGas('semanal')" class="fw-bold active" style="background: #c62828; color: white; border: none; border-radius: 20px; padding: 8px 16px; cursor: pointer;">
+            <i class="fas fa-chart-line me-1"></i> Gráfica Semanal
+        </button>
+        <button type="button" id="btnMensual" onclick="alternarVistaGas('mensual')" class="fw-bold" style="background: #e2e8f0; color: #333; border: none; border-radius: 20px; padding: 8px 16px; cursor: pointer;">
+            <i class="fas fa-calendar-day me-1"></i> Del Mes (Días)
+        </button>
+        <button type="button" id="btnAnual" onclick="alternarVistaGas('anual')" class="fw-bold" style="background: #e2e8f0; color: #333; border: none; border-radius: 20px; padding: 8px 16px; cursor: pointer;">
+            <i class="fas fa-calendar-alt me-1"></i> Consumo Anual (Mes a Mes)
+        </button>
+    </div>
+
+    <?php
+    $equipos_gas = ['Gas General', 'Caldera Myrggo', 'Caldera Cleaver Brooks'];
+    
+    // --- 1. CÁLCULO SEMANAL ---
+    $consumos_semana = ['Gas General' => [0,0,0,0,0,0,0], 'Caldera Myrggo' => [0,0,0,0,0,0,0], 'Caldera Cleaver Brooks' => [0,0,0,0,0,0,0]];
+    $tabla_semanal_gas = ['Gas General' => [], 'Caldera Myrggo' => [], 'Caldera Cleaver Brooks' => []];
+
+    foreach ($dias_semana as $indice => $dia) {
+        foreach ($equipos_gas as $eq_name) {
+            $r_m = $cache_gas[$eq_name][$dia['fecha']]['M'] ?? null;
+            $r_n = $cache_gas[$eq_name][$dia['fecha']]['N'] ?? null;
+
+            $fo_m = ($r_m && strpos(strtoupper($r_m['verif_flama'] ?? ''), 'F.O.') !== false);
+            $fo_n = ($r_n && strpos(strtoupper($r_n['verif_flama'] ?? ''), 'F.O.') !== false);
+
+            $val_ini = $r_m ? ($fo_m ? 'F.O.' : $r_m['control_gas']) : '-';
+            $val_fin = $r_n ? ($fo_n ? 'F.O.' : $r_n['control_gas']) : '-';
+            
+            // AGREGAMOS NÓMINA Y HORA EXACTA A LA VISTA (ETIQUETA DE AUDITORÍA)
+            $badge_m = $r_m ? "<br><span class='badge-info-gas'><i class='fas fa-clock'></i> ".date('h:i A', strtotime($r_m['hora']))." | Nóm: ".$r_m['nomina']."</span>" : "";
+            $badge_n = $r_n ? "<br><span class='badge-info-gas'><i class='fas fa-clock'></i> ".date('h:i A', strtotime($r_n['hora']))." | Nóm: ".$r_n['nomina']."</span>" : "";
+
+            $ini_txt = ($val_ini !== '-') ? $val_ini . $badge_m : '-';
+            $fin_txt = ($val_fin !== '-') ? $val_fin . $badge_n : '-';
+
+            $consumo_txt = '-';
+
+            if ($r_m && $r_n && !$fo_m && !$fo_n && is_numeric($r_m['control_gas']) && is_numeric($r_n['control_gas'])) {
+                $ini = (float)$r_m['control_gas'];
+                $fin = (float)$r_n['control_gas'];
+                if ($ini > 0 && $fin >= $ini) {
+                    $consumo_txt = number_format($fin - $ini, 2, '.', '');
+                    $consumos_semana[$eq_name][$indice] = $consumo_txt;
+                }
+            } elseif ($val_ini === 'F.O.' || $val_fin === 'F.O.') {
+                $consumo_txt = 'F.O.';
+            }
+
+            $tabla_semanal_gas[$eq_name][] = ['dia' => $dia['label_tabla'], 'ini' => $ini_txt, 'fin' => $fin_txt, 'consumo' => $consumo_txt];
+        }
+    }
+
+    // --- 2. CÁLCULO MENSUAL (DÍA POR DÍA) ---
+    $total_dias_mes = (int)$fecha_dt->format('t');
+    $dias_mes_labels = [];
+    $consumos_mes = ['Gas General' => array_fill(0, $total_dias_mes, 0), 'Caldera Myrggo' => array_fill(0, $total_dias_mes, 0), 'Caldera Cleaver Brooks' => array_fill(0, $total_dias_mes, 0)];
+
+    for ($d = 1; $d <= $total_dias_mes; $d++) {
+        $f_dia = $fecha_dt->format('Y-m-' . str_pad($d, 2, '0', STR_PAD_LEFT));
+        $dias_mes_labels[] = $d;
+
+        foreach ($equipos_gas as $eq_name) {
+            $rm_m = $cache_gas[$eq_name][$f_dia]['M'] ?? null;
+            $rn_m = $cache_gas[$eq_name][$f_dia]['N'] ?? null;
+
+            $fo_m_mes = ($rm_m && strpos(strtoupper($rm_m['verif_flama'] ?? ''), 'F.O.') !== false);
+            $fo_n_mes = ($rn_m && strpos(strtoupper($rn_m['verif_flama'] ?? ''), 'F.O.') !== false);
+
+            if ($rm_m && $rn_m && !$fo_m_mes && !$fo_n_mes && is_numeric($rm_m['control_gas']) && is_numeric($rn_m['control_gas'])) {
+                $i_val = (float)$rm_m['control_gas'];
+                $f_val = (float)$rn_m['control_gas'];
+                if ($f_val >= $i_val) {
+                    $consumos_mes[$eq_name][$d - 1] = number_format($f_val - $i_val, 2, '.', '');
+                }
+            }
+        }
+    }
+
+    // --- 3. CÁLCULO ANUAL (MES POR MES) ---
+    $meses_labels = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+    $consumos_anual = [
+        'Gas General' => array_fill(0, 12, 0),
+        'Caldera Myrggo' => array_fill(0, 12, 0),
+        'Caldera Cleaver Brooks' => array_fill(0, 12, 0)
+    ];
+
+    for ($m = 1; $m <= 12; $m++) {
+        $dias_del_mes = cal_days_in_month(CAL_GREGORIAN, $m, (int)$anio_actual);
+        for ($d = 1; $d <= $dias_del_mes; $d++) {
+            $f_dia = $anio_actual . '-' . str_pad($m, 2, '0', STR_PAD_LEFT) . '-' . str_pad($d, 2, '0', STR_PAD_LEFT);
+            
+            foreach ($equipos_gas as $eq_name) {
+                $rm_m = $cache_gas[$eq_name][$f_dia]['M'] ?? null;
+                $rn_m = $cache_gas[$eq_name][$f_dia]['N'] ?? null;
+
+                $fo_m_mes = ($rm_m && strpos(strtoupper($rm_m['verif_flama'] ?? ''), 'F.O.') !== false);
+                $fo_n_mes = ($rn_m && strpos(strtoupper($rn_m['verif_flama'] ?? ''), 'F.O.') !== false);
+
+                if ($rm_m && $rn_m && !$fo_m_mes && !$fo_n_mes && is_numeric($rm_m['control_gas']) && is_numeric($rn_m['control_gas'])) {
+                    $i_val = (float)$rm_m['control_gas'];
+                    $f_val = (float)$rn_m['control_gas'];
+                    if ($f_val >= $i_val) {
+                        $consumos_anual[$eq_name][$m - 1] += ($f_val - $i_val);
                     }
                 }
             }
-        },
-        scales: {
-            y: {
-                beginAtZero: true,
-                grid: { color: '#ecf0f1' },
-                ticks: { font: { weight: 'bold' } }
-            },
-            x: {
-                grid: { display: false },
-                ticks: { font: { size: 14, weight: 'bold' } }
-            }
-        },
-        animation: {
-            duration: 2000,
-            easing: 'easeOutBounce' // Efecto de rebote al cargar
         }
     }
-});
-    </script>
+    
+    foreach ($equipos_gas as $eq_name) {
+        for ($m = 0; $m < 12; $m++) {
+            $consumos_anual[$eq_name][$m] = number_format($consumos_anual[$eq_name][$m], 2, '.', '');
+        }
+    }
 
+    // IMPRESIÓN DE TABLAS (SEMANAL)
+    foreach ($equipos_gas as $eq_name) {
+        echo "<div class='seccion-impresion'>";
+        echo "<div class='title-caldera' style='margin-top: 25px; border-bottom: 2px solid #c62828;'>
+                <span style='color:#c62828;'>Consumo Semanal - {$eq_name}</span>
+              </div>";
+        echo "<table><thead>
+                <tr class='header-blue' style='background-color: #c62828 !important;'>
+                    <th style='width: 20%; text-align: left; padding-left: 15px;'>Día de la Semana</th>
+                    <th style='width: 30%;'>Lectura Inicial (07:00 AM)</th>
+                    <th style='width: 30%;'>Lectura Final (07:00 PM)</th>
+                    <th style='width: 20%;'>Consumo del Día (m³)</th>
+                </tr>
+              </thead><tbody>";
+        foreach ($tabla_semanal_gas[$eq_name] as $fila) {
+            $color_c = (is_numeric($fila['consumo']) && $fila['consumo'] > 0) ? '#c62828' : '#555';
+            echo "<tr>
+                    <td style='background-color: #f9f9f9; font-weight: bold; text-align: left; padding-left: 15px;'>{$fila['dia']}</td>
+                    <td style='vertical-align: middle;'>{$fila['ini']}</td>
+                    <td style='vertical-align: middle;'>{$fila['fin']}</td>
+                    <td style='font-weight: bold; color: {$color_c}; font-size: 11px; vertical-align: middle;'>{$fila['consumo']}</td>
+                  </tr>";
+        }
+        echo "</tbody></table></div>";
+    }
+    ?>
+
+    <div id="seccionSemanal" class="no-print" style="text-align: center; padding: 25px; background: white; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); margin-top: 40px; border-top: 4px solid #c62828;">
+        <h3 style="color: #c62828; font-family: sans-serif; margin-top: 0; margin-bottom: 20px;"><i class="fas fa-chart-line" style="margin-right: 8px;"></i> Histórico de Consumo Semanal de Gas (m³)</h3>
+        <div style="position: relative; height:380px; width:100%; max-width: 950px; margin: 0 auto;"><canvas id="graficaGasLineas"></canvas></div>
+    </div>
+
+    <div id="seccionMensual" class="no-print" style="display: none; text-align: center; padding: 25px; background: white; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); margin-top: 40px; border-top: 4px solid #1a73e8;">
+        <h3 style="color: #1a73e8; font-family: sans-serif; margin-top: 0; margin-bottom: 20px;"><i class="fas fa-chart-bar" style="margin-right: 8px;"></i> Consolidado del Mes - Día por Día (m³)</h3>
+        <div style="position: relative; height:380px; width:100%; max-width: 950px; margin: 0 auto;"><canvas id="graficaGasBarrasMes"></canvas></div>
+    </div>
+
+    <div id="seccionAnual" class="no-print" style="display: none; text-align: center; padding: 25px; background: white; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); margin-top: 40px; border-top: 4px solid #0284c7;">
+        <h3 style="color: #0284c7; font-family: sans-serif; margin-top: 0; margin-bottom: 20px;"><i class="fas fa-calendar-alt" style="margin-right: 8px;"></i> Consumo Anual - Mes a Mes (m³)</h3>
+        <div style="position: relative; height:380px; width:100%; max-width: 950px; margin: 0 auto;"><canvas id="graficaGasBarrasAnual"></canvas></div>
+    </div>
+</div>
+
+<script>
+    function abrirReporte(evt, nombreReporte) {
+        var i, tabcontent, tablinks;
+        tabcontent = document.getElementsByClassName("tab-content");
+        for (i = 0; i < tabcontent.length; i++) { tabcontent[i].style.display = "none"; }
+        tablinks = document.getElementsByClassName("tab-link");
+        for (i = 0; i < tablinks.length; i++) { tablinks[i].className = tablinks[i].className.replace(" active", ""); }
+        document.getElementById(nombreReporte).style.display = "block";
+        evt.currentTarget.className += " active";
+    }
+
+    function alternarVistaGas(tipo) {
+        const secSemanal = document.getElementById('seccionSemanal');
+        const secMensual = document.getElementById('seccionMensual');
+        const secAnual = document.getElementById('seccionAnual');
+        
+        const btnSemanal = document.getElementById('btnSemanal');
+        const btnMensual = document.getElementById('btnMensual');
+        const btnAnual = document.getElementById('btnAnual');
+
+        [btnSemanal, btnMensual, btnAnual].forEach(btn => {
+            btn.style.background = '#e2e8f0';
+            btn.style.color = '#333';
+        });
+        [secSemanal, secMensual, secAnual].forEach(sec => sec.style.display = 'none');
+
+        if (tipo === 'semanal') {
+            secSemanal.style.display = 'block';
+            btnSemanal.style.background = '#c62828'; btnSemanal.style.color = 'white';
+        } else if (tipo === 'mensual') {
+            secMensual.style.display = 'block';
+            btnMensual.style.background = '#1a73e8'; btnMensual.style.color = 'white';
+        } else if (tipo === 'anual') {
+            secAnual.style.display = 'block';
+            btnAnual.style.background = '#0284c7'; btnAnual.style.color = 'white';
+        }
+    }
+
+    document.addEventListener("DOMContentLoaded", function() {
+        const ctxLine = document.getElementById('graficaGasLineas').getContext('2d');
+        new Chart(ctxLine, {
+            type: 'line',
+            data: {
+                labels: [<?php foreach($dias_semana as $dia) echo "'" . $dia['label_grafica'] . "',"; ?>],
+                datasets: [
+                    { label: 'Gas General', data: [<?php echo implode(',', $consumos_semana['Gas General']); ?>], borderColor: '#b71c1c', backgroundColor: 'rgba(183, 28, 28, 0.1)', borderWidth: 3, pointRadius: 5, fill: true, tension: 0.3 },
+                    { label: 'Caldera Myrggo', data: [<?php echo implode(',', $consumos_semana['Caldera Myrggo']); ?>], borderColor: '#0284c7', backgroundColor: 'rgba(2, 132, 199, 0.1)', borderWidth: 3, pointRadius: 5, fill: true, tension: 0.3 },
+                    { label: 'Caldera Cleaver Brooks', data: [<?php echo implode(',', $consumos_semana['Caldera Cleaver Brooks']); ?>], borderColor: '#e65100', backgroundColor: 'rgba(230, 81, 0, 0.1)', borderWidth: 3, pointRadius: 5, fill: true, tension: 0.3 }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { display: true, position: 'top' }, tooltip: { callbacks: { label: function(context) { return ' ' + context.dataset.label + ': ' + context.parsed.y + ' m³'; } } } },
+                scales: { y: { beginAtZero: true, grid: { borderDash: [4, 4] } }, x: { grid: { display: false } } }
+            }
+        });
+
+        const ctxBar = document.getElementById('graficaGasBarrasMes').getContext('2d');
+        new Chart(ctxBar, {
+            type: 'bar',
+            data: {
+                labels: [<?php echo implode(',', $dias_mes_labels); ?>],
+                datasets: [
+                    { label: 'Gas General', data: [<?php echo implode(',', $consumos_mes['Gas General']); ?>], backgroundColor: 'rgba(183, 28, 28, 0.85)', borderRadius: 4 },
+                    { label: 'Caldera Myrggo', data: [<?php echo implode(',', $consumos_mes['Caldera Myrggo']); ?>], backgroundColor: 'rgba(2, 132, 199, 0.85)', borderRadius: 4 },
+                    { label: 'Caldera Cleaver Brooks', data: [<?php echo implode(',', $consumos_mes['Caldera Cleaver Brooks']); ?>], backgroundColor: 'rgba(230, 81, 0, 0.85)', borderRadius: 4 }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { display: true, position: 'top' }, tooltip: { callbacks: { title: function(context) { return 'Día ' + context[0].label + ' del mes'; }, label: function(context) { return ' ' + context.dataset.label + ': ' + context.parsed.y + ' m³'; } } } },
+                scales: { y: { beginAtZero: true, grid: { borderDash: [4, 4] } }, x: { grid: { display: false }, title: { display: true, text: 'Días del Mes' } } }
+            }
+        });
+
+        const ctxAnual = document.getElementById('graficaGasBarrasAnual').getContext('2d');
+        new Chart(ctxAnual, {
+            type: 'bar',
+            data: {
+                labels: [<?php echo "'" . implode("','", $meses_labels) . "'"; ?>],
+                datasets: [
+                    { label: 'Gas General', data: [<?php echo implode(',', $consumos_anual['Gas General']); ?>], backgroundColor: 'rgba(183, 28, 28, 0.85)', borderRadius: 4 },
+                    { label: 'Caldera Myrggo', data: [<?php echo implode(',', $consumos_anual['Caldera Myrggo']); ?>], backgroundColor: 'rgba(2, 132, 199, 0.85)', borderRadius: 4 },
+                    { label: 'Caldera Cleaver Brooks', data: [<?php echo implode(',', $consumos_anual['Caldera Cleaver Brooks']); ?>], backgroundColor: 'rgba(230, 81, 0, 0.85)', borderRadius: 4 }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { display: true, position: 'top' }, tooltip: { callbacks: { title: function(context) { return 'Mes de ' + context[0].label; }, label: function(context) { return ' ' + context.dataset.label + ': ' + context.parsed.y + ' m³'; } } } },
+                scales: { y: { beginAtZero: true, grid: { borderDash: [4, 4] } }, x: { grid: { display: false }, title: { display: true, text: 'Meses del Año' } } }
+            }
+        });
+    });
+</script>
 </body>
-
 </html>

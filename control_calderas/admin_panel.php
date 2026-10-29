@@ -31,7 +31,7 @@ if (isset($_POST['update_params'])) {
         $stmt = $db->prepare("UPDATE configuracion_parametros SET valor_minimo = ?, valor_maximo = ? WHERE parametro_slug = ?");
         $stmt->execute([$v_min, $v_max, $slug]);
     }
-    echo "<script>alert('Parámetros actualizados con éxito en todo el sistema.'); window.location.href='admin_panel.php';</script>";
+    echo "<script src='../alertas.js'></script><script>exito('Parámetros actualizados con éxito en todo el sistema.'); setTimeout(() => { window.location.href='admin_panel.php'; }, 2000);</script>";
 }
 
 $usuarios = $db->query("SELECT * FROM personal ORDER BY nombre ASC")->fetchAll(PDO::FETCH_ASSOC);
@@ -57,6 +57,7 @@ $parametros = $db->query("SELECT * FROM configuracion_parametros ORDER BY id ASC
         .btn-save { background: #1a73e8; color: white; margin-top: 15px; font-size: 16px; padding: 15px;}
         .btn-del { color: #e74c3c; text-decoration: none; font-weight: bold;}
     </style>
+    <script src="../alertas.js"></script>
 </head>
 <body>
     <div style="text-align:center; margin-bottom: 20px;">

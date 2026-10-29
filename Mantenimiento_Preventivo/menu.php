@@ -116,13 +116,14 @@ if (!isset($_SESSION['nomina'])) {
             }
         }
     </style>
+    <script src="../alertas.js"></script>
 </head>
 
 <body>
 
     <div class="header">
         <span>Operador: <b><?php echo htmlspecialchars($_SESSION['nomina']); ?></b></span>
-        <a href="index.php?logout=1" class="btn-salir">CERRAR SESIÓN</a>
+        <a href="../index.php" class="btn-salir">CERRAR SESIÓN</a>
     </div>
 
     <div class="container">
