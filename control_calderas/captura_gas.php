@@ -6,7 +6,7 @@ header("Pragma: no-cache");
 header("Expires: 0");
 date_default_timezone_set('America/Mexico_City');
 include("../db.php");
-if (!isset($_SESSION['nomina'])) { header("Location: index.php"); exit(); }
+if (!isset($_SESSION['nomina'])) { header("Location: ../index.php"); exit(); }
 
 $ahora_c = get_fecha_hora_centro();
 $hora_actual = (int)$ahora_c->format('H');

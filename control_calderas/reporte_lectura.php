@@ -98,7 +98,7 @@ foreach ($fechas_disponibles as $f) {
     <div class="container">
         <div class="header-bar">
             <h2><i class="fas fa-file-signature text-primary me-2"></i> Historial de Días</h2>
-            <a href="../index.php" class="btn-cerrar"><i class="fas fa-sign-out-alt me-1"></i> Cerrar Sesión</a>
+            <a href="../index.php?logout=1" class="btn-cerrar"><i class="fas fa-sign-out-alt me-1"></i> Cerrar Sesión</a>
         </div>
         
         <p style="color:#64748b; margin-bottom:25px; font-size: 15px;">

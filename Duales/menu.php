@@ -167,7 +167,7 @@ include("../db.php");
                             </div>
                             
                             <div class="acciones-equipo">
-                                <a href="equipos.php?id_area" class="btn-equipo">📊 Ver Detalles</a>
+                                <a href="equipos.php?id_area=<?= (int)$equipo['area_id'] ?>" class="btn-equipo">📊 Ver Detalles</a>
                             </div>
                         </div>
                         <?php

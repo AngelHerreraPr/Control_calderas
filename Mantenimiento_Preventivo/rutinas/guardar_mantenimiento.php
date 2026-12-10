@@ -3,7 +3,7 @@ session_start();
 include("../../db.php");
 
 if (!isset($_SESSION['nomina'])) {
-    header("Location: ../index.php");
+    header("Location: ../../index.php");
     exit();
 }
 

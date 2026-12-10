@@ -10,7 +10,7 @@ $id_historial = isset($_GET['id']) ? intval($_GET['id']) : 0;
 
 try {
     // Jalamos toda la información del reporte y del equipo
-    $sql = "SELECT h.*, e.nombre_grupo, e.equipo_a, e.equipo_b, a.nombre_area 
+    $sql = "SELECT h.*, e.area_id, e.nombre_grupo, e.equipo_a, e.equipo_b, a.nombre_area 
             FROM historial_duales h
             INNER JOIN equipos_duales e ON h.equipo_dual_id = e.id
             INNER JOIN areas_duales a ON e.area_id = a.id
@@ -133,15 +133,21 @@ try {
         <div class="datos-grid">
             <div class="dato-box"><strong>Área</strong><span><?= htmlspecialchars($reporte['nombre_area']) ?></span></div>
             <div class="dato-box"><strong>Equipo Dual</strong><span><?= htmlspecialchars($reporte['nombre_grupo']) ?></span></div>
-            <div class="dato-box"><strong>Componente Intervenido</strong><span>Equipo <?= htmlspecialchars($reporte['componente']) ?></span></div>
-            <div class="dato-box"><strong>Técnico Responsable</strong><span><?= htmlspecialchars($reporte['responsable']) ?></span></div>
-            <div class="dato-box"><strong>Status Reportado</strong><span><?= htmlspecialchars($reporte['status_general']) ?></span></div>
-            <div class="dato-box"><strong>Acción Realizada</strong><span><?= htmlspecialchars($reporte['accion_mantenimiento']) ?></span></div>
+            <div class="dato-box"><strong>Componente Intervenido</strong><span><?= !empty($reporte['componente']) ? 'Equipo ' . htmlspecialchars((string)$reporte['componente']) : htmlspecialchars(($reporte['equipo_a'] ?? 'A') . ' / ' . ($reporte['equipo_b'] ?? 'B')) ?></span></div>
+            <div class="dato-box"><strong>Técnico Responsable</strong><span><?= htmlspecialchars((string)($reporte['responsable'] ?? '-')) ?></span></div>
+            <div class="dato-box"><strong>Status Reportado</strong><span><?= htmlspecialchars((string)($reporte['status_general'] ?? ($reporte['estatus_ot'] ?? 'Registrado'))) ?></span></div>
+            <div class="dato-box"><strong>Acción Realizada</strong><span><?= htmlspecialchars((string)($reporte['accion_mantenimiento'] ?? '-')) ?></span></div>
         </div>
 
         <div class="comentarios">
             <strong>Comentarios / Observaciones:</strong><br>
-            <span><?= nl2br(htmlspecialchars($reporte['comentarios'] ?? 'Ninguna observación adicional.')) ?></span>
+            <span><?php
+                $com_rep = [];
+                if (!empty($reporte['comentarios_a'])) $com_rep[] = 'A: ' . $reporte['comentarios_a'];
+                if (!empty($reporte['comentarios_b'])) $com_rep[] = 'B: ' . $reporte['comentarios_b'];
+                if (empty($com_rep) && !empty($reporte['comentarios'])) $com_rep[] = $reporte['comentarios'];
+                echo nl2br(htmlspecialchars(!empty($com_rep) ? implode("\n", $com_rep) : 'Ninguna observación adicional.'));
+            ?></span>
         </div>
 
         <div class="firmas-container">

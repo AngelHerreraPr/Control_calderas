@@ -49,7 +49,7 @@ $documentos = $stmt->fetchAll(PDO::FETCH_ASSOC);
                     <td><?= htmlspecialchars($doc['area_nombre']) ?></td>
                     <td><?= htmlspecialchars($doc['generado_por']) ?></td>
                     <td style="color: #888; font-size: 12px;"><?= date('d/m/Y H:i', strtotime($doc['fecha_creacion'])) ?></td>
-                    <td><a href="ver_documento.php?id=<?= $doc['id'] ?>" class="btn-ver">📄 Ver / Imprimir</a></td>
+                    <td><a href="Ver_documento.php?id=<?= $doc['id'] ?>" class="btn-ver">📄 Ver / Imprimir</a></td>
                 </tr>
                 <?php endforeach; ?>
             </tbody>

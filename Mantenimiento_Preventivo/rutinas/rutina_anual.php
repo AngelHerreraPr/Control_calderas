@@ -10,7 +10,7 @@ try {
 }
 
 if (!isset($_SESSION['nomina'])) {
-    header("Location: ../index.php");
+    header("Location: ../../index.php");
     exit();
 }
 ?>
@@ -91,7 +91,7 @@ if (!isset($_SESSION['nomina'])) {
             
             <span>Operador: <b><?php echo htmlspecialchars($_SESSION['nombre_usuario'] ?? $_SESSION['nomina']); ?></b></span>
         </div>
-        <a href="../index.php?logout=1" class="btn-salir">CERRAR SESIÓN</a>
+        <a href="../../index.php?logout=1" class="btn-salir">CERRAR SESIÓN</a>
     </div>
 
     <div class="container">

@@ -1,7 +1,7 @@
 <?php
 session_start();
 if (!isset($_SESSION['nomina'])) {
-    header("Location: index.php");
+    header("Location: ../../index.php");
     exit();
 }
 ?>
@@ -75,7 +75,7 @@ if (!isset($_SESSION['nomina'])) {
         <a href="../menu.php" style="color: white; text-decoration: none; margin-right: 15px; font-size: 14px;">regreso</a>
         <span>Operador: <b><?php echo htmlspecialchars($_SESSION['nomina']); ?></b></span>
     </div>
-       <a href="../index.php" class="btn-salir">CERRAR SESIÓN</a>
+       <a href="../../index.php?logout=1" class="btn-salir">CERRAR SESIÓN</a>
 </div>
 </head>
 <body>

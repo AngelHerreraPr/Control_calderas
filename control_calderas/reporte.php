@@ -8,7 +8,7 @@ date_default_timezone_set('America/Mexico_City');
 include("../db.php");
 
 if (!isset($_SESSION['nomina'])) {
-    header("Location: index.php");
+    header("Location: ../index.php");
     exit();
 }
 
@@ -26,6 +26,17 @@ while ($r = $query_params->fetch(PDO::FETCH_ASSOC)) {
     $config[$r['parametro_slug']] = ['min' => $r['valor_minimo'], 'max' => $r['valor_maximo']];
 }
 
+// Esquema de bloques para calderas y calentadores: cada 2 horas hasta 2026-11-29 (Rev. 000); cada 4 horas desde 2026-11-30 (Rev. 001)
+$fecha_cambio_4h = '2026-11-30';
+$intervalo_calderas = ($fecha_filtro >= $fecha_cambio_4h) ? 4 : 2;
+
+// Control de revisión del formato: 000 (14-JUL-26) hasta 2026-11-29; 001 (30-NOV-26) del 2026-11-30 en adelante
+$fecha_cambio_rev = '2026-11-30';
+$es_rev_001 = ($fecha_filtro >= $fecha_cambio_rev);
+$num_revision = $es_rev_001 ? '001' : '000';
+$fecha_revision_doc = $es_rev_001 ? '30-NOV-26' : '14-JUL-26';
+$fecha_emision_doc  = $es_rev_001 ? '30-NOV-26' : '14-JUL-26';
+
 // Caché Calderas (Día actual)
 $sql_calderas = "SELECT * FROM registros WHERE fecha = ? ORDER BY id DESC";
 $stmt_calderas = $db->prepare($sql_calderas);
@@ -35,7 +46,7 @@ $cache_calderas = [];
 foreach($stmt_calderas->fetchAll(PDO::FETCH_ASSOC) as $row) {
     $cal = $row['caldera'];
     $h_num = (int)substr($row['hora'], 0, 2);
-    $bloque_str = str_pad(floor($h_num / 2) * 2, 2, "0", STR_PAD_LEFT) . ":00";
+    $bloque_str = str_pad(floor($h_num / $intervalo_calderas) * $intervalo_calderas, 2, "0", STR_PAD_LEFT) . ":00";
     
     $tiene_presion = (!empty($row['presion']));
     $es_fo = (strpos(strtoupper($row['verif_flama'] ?? ''), 'F.O.') !== false);
@@ -97,6 +108,9 @@ $stmt_cal->execute([$fecha_filtro]);
 $datos_calentadores = $stmt_cal->fetchAll(PDO::FETCH_ASSOC);
 
 $horas_columnas = ["08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "20:00", "22:00", "00:00", "02:00", "04:00", "06:00"];
+$horas_columnas_calderas = ($intervalo_calderas === 4)
+    ? ["08:00", "12:00", "16:00", "20:00", "00:00", "04:00"]
+    : $horas_columnas;
 
 function getData($caldera, $hora, $campo, $fecha) {
     global $cache_calderas, $cache_gas;
@@ -168,12 +182,69 @@ function colorTexto($v) {
         .doc-header-meta table td { border: none; border-bottom: 1px solid #000; text-align: left; padding: 4px 8px; font-size: 11px; font-weight: bold; }
         .doc-header-meta table tr:last-child td { border-bottom: none; }
         .title-caldera { font-size: 15px; font-weight: bold; margin-bottom: 5px; display: flex; justify-content: space-between; }
-        th, td { font-size: 13.5px; }
+        th, td { font-size: 12.5px; height: 24px; padding: 3px 4px; }
         
         .param-name {
             text-align: left; background: #f9f9f9 !important; font-weight: bold;
-            width: 245px; max-width: 245px; padding: 5px 8px !important; font-size: 13px !important; line-height: 1.25;
+            width: 230px; max-width: 230px; padding: 4px 7px !important; font-size: 12px !important; line-height: 1.2;
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+
+        .col-rango-ok, .col-rango-err {
+            width: 86px !important;
+            max-width: 86px !important;
+            font-size: 10.5px !important;
+            padding: 2px 3px !important;
+            line-height: 1.15 !important;
+            white-space: nowrap;
+        }
+        .th-rango-ok {
+            background-color: #2e8b57 !important;
+            border: 1px solid #257447 !important;
+            color: #ffffff !important;
+        }
+        .th-rango-err {
+            background-color: #c94436 !important;
+            border: 1px solid #a9362c !important;
+            color: #ffffff !important;
+        }
+
+        .tabla-cambios {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: auto !important;
+            margin-top: -18px;
+            margin-bottom: 24px;
+            font-size: 11px;
+        }
+        .tabla-cambios th {
+            background: #19355C !important;
+            color: #ffffff !important;
+            font-size: 11px !important;
+            padding: 4px 8px !important;
+            height: auto !important;
+            text-align: left;
+        }
+        .tabla-cambios td {
+            border: 1px solid #000;
+            padding: 3px 8px !important;
+            height: auto !important;
+            font-size: 11px !important;
+            text-align: left;
+        }
+        .tabla-cambios td.rev-col {
+            width: 75px;
+            text-align: center;
+            font-weight: bold;
+        }
+        .tabla-cambios td.fecha-col {
+            width: 105px;
+            text-align: center;
+            white-space: nowrap;
+        }
+        .tabla-cambios tr.rev-activa td {
+            background-color: #e8f4fd !important;
+            font-weight: bold;
         }
 
         .rangos-wrap {
@@ -194,13 +265,106 @@ function colorTexto($v) {
         }
         
         @media print {
-            body { zoom: 0.65; margin: 0 !important; padding: 0 !important; -webkit-print-color-adjust: exact; }
-            @page { size: landscape; margin: 5mm; }
+            @page {
+                size: landscape;
+                margin: 0;
+            }
+            * {
+                box-sizing: border-box !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
+            html, body {
+                margin: 0 !important;
+                padding: 0 !important;
+                width: 100% !important;
+                background: #fff !important;
+                zoom: 1 !important;
+            }
             .tabs-container, .no-print { display: none !important; }
-            .seccion-impresion { page-break-inside: avoid !important; break-inside: avoid !important; page-break-after: auto; width: 100%; margin-bottom: 15px; }
-            table { font-size: 7.5px !important; line-height: 1 !important; width: 100% !important; table-layout: auto !important; }
-            th, td { padding: 2px !important; white-space: nowrap !important; }
-            .param-name { white-space: normal !important; overflow: visible !important; text-overflow: unset !important; }
+            .tab-content {
+                padding: 0 !important;
+                border: none !important;
+                margin: 0 !important;
+                width: 100% !important;
+            }
+            .seccion-impresion {
+                width: 100% !important;
+                padding: 7mm 9mm !important;
+                margin: 0 !important;
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
+                page-break-after: always !important;
+                break-after: page !important;
+            }
+            .seccion-impresion:last-child {
+                page-break-after: auto !important;
+                break-after: auto !important;
+            }
+            .doc-header {
+                width: 100% !important;
+                table-layout: fixed !important;
+                margin: 0 0 8px 0 !important;
+            }
+            .doc-header-logo { width: 20% !important; padding: 6px !important; }
+            .doc-header-logo img { max-width: 105px !important; max-height: 52px !important; }
+            .doc-header-title { width: 50% !important; font-size: 14px !important; padding: 4px 8px !important; }
+            .doc-header-meta { width: 30% !important; padding: 0 !important; }
+            .doc-header-meta table { width: 100% !important; table-layout: fixed !important; margin: 0 !important; }
+            .doc-header-meta table td {
+                padding: 2px 7px !important;
+                font-size: 9.5px !important;
+                line-height: 1.2 !important;
+                height: auto !important;
+            }
+            .title-caldera {
+                font-size: 12.5px !important;
+                margin: 4px 0 6px 0 !important;
+                padding-bottom: 2px !important;
+            }
+            table {
+                width: 100% !important;
+                table-layout: fixed !important;
+                border-collapse: collapse !important;
+                font-size: 10.5px !important;
+                line-height: 1.2 !important;
+                margin: 0 0 8px 0 !important;
+            }
+            th, td {
+                height: auto !important;
+                padding: 3.5px 4px !important;
+                font-size: 10.5px !important;
+                line-height: 1.2 !important;
+                white-space: nowrap !important;
+            }
+            .param-name {
+                width: 210px !important;
+                max-width: 210px !important;
+                font-size: 10.5px !important;
+                padding: 3.5px 6px !important;
+                white-space: nowrap !important;
+                overflow: hidden !important;
+                text-overflow: ellipsis !important;
+            }
+            .col-rango-ok, .col-rango-err {
+                width: 78px !important;
+                max-width: 78px !important;
+                font-size: 9.5px !important;
+                padding: 3px 3px !important;
+            }
+            .tabla-cambios {
+                width: 100% !important;
+                table-layout: auto !important;
+                margin-top: 6px !important;
+                margin-bottom: 0 !important;
+            }
+            .tabla-cambios th, .tabla-cambios td {
+                font-size: 9.5px !important;
+                padding: 3px 7px !important;
+                height: auto !important;
+                line-height: 1.2 !important;
+                white-space: normal !important;
+            }
         }
     </style>
 </head>
@@ -229,6 +393,7 @@ function colorTexto($v) {
         <button class="tab-link active" onclick="abrirReporte(event, 'Calderas')">Reporte Calderas</button>
         <button class="tab-link" onclick="abrirReporte(event, 'Calentadores')">Reporte Calentadores</button>
         <button class="tab-link" onclick="abrirReporte(event, 'Gas')">Reporte de Gas</button>
+        <button class="tab-link" onclick="abrirReporte(event, 'ControlCambios')">Control de Cambios</button>
     </div>
 
 <!-- ============================================== -->
@@ -271,28 +436,29 @@ function colorTexto($v) {
                 <td class='doc-header-meta'>
                     <table>
                         <tr><td>Codigo: MAN F 029</td></tr>
-                        <tr><td>Revisión: 000</td></tr>
-                        <tr><td>Fecha de Revisión: 13-JUL-26</td></tr>
-                        <tr><td>Fecha de Emisión: 14-JUL-26</td></tr>
+                        <tr><td>Revisión: {$num_revision}</td></tr>
+                        <tr><td>Fecha de Revisión: {$fecha_revision_doc}</td></tr>
+                        <tr><td>Fecha de Emisión: {$fecha_emision_doc}</td></tr>
                         <tr><td>Página: 1 de 1</td></tr>
                     </table>
                 </td>
             </tr>
         </table>";
         echo "<div class='title-caldera'><span>Equipo: {$caldera_nombre}</span><span>Fecha: {$fecha_filtro}</span></div>";
+        $colspan_calderas = count($horas_columnas_calderas) + 3;
         echo "<table>";
-        echo "<thead><tr class='header-blue'><th>Parámetro</th><th style='background-color:#2e8b57 !important; border:1px solid #257447 !important; color:white !important;'>✓ Rango OK</th><th style='background-color:#c94436 !important; border:1px solid #a9362c !important; color:white !important;'>✕ Fuera Rango</th>";
-        foreach ($horas_columnas as $hora) {
+        echo "<thead><tr class='header-blue'><th>Parámetro</th><th class='col-rango-ok th-rango-ok'>✓ Rango OK</th><th class='col-rango-err th-rango-err'>✕ Fuera Rango</th>";
+        foreach ($horas_columnas_calderas as $hora) {
             echo "<th>{$hora}</th>";
         }
         echo "</tr></thead><tbody>";
 
         foreach ($parametros_caldera as $p) {
             if ($p['slug'] == 'verif_flama') {
-                echo "<tr><td colspan='15' class='seccion-texto'>Verificaciones de Seguridad de Turno</td></tr>";
+                echo "<tr><td colspan='{$colspan_calderas}' class='seccion-texto'>Verificaciones de Seguridad de Turno</td></tr>";
             }
             if ($p['slug'] == 'purga_realizada') {
-                echo "<tr><td colspan='15' class='seccion-texto' style='background-color: #e0f2fe; color: #0369a1; font-weight: bold;'>Control de Purgas</td></tr>";
+                echo "<tr><td colspan='{$colspan_calderas}' class='seccion-texto' style='background-color: #e0f2fe; color: #0369a1; font-weight: bold;'>Control de Purgas</td></tr>";
             }
             $txt_verde_cal = '';
             $txt_rojo_cal = '';
@@ -316,10 +482,10 @@ function colorTexto($v) {
                 $txt_verde_cal = $mapa_ok[$p['slug']] ?? '';
                 $txt_rojo_cal = $mapa_err[$p['slug']] ?? '';
             }
-            $estilo_col_ok = ($txt_verde_cal !== '') ? "background-color: #2e8b57 !important; border: 1px solid #257447 !important; color: #ffffff !important; font-weight: bold; font-size: 13px;" : "background-color: #f9f9f9 !important; color: #999;";
-            $estilo_col_err = ($txt_rojo_cal !== '') ? "background-color: #c94436 !important; border: 1px solid #a9362c !important; color: #ffffff !important; font-weight: bold; font-size: 13px;" : "background-color: #f9f9f9 !important; color: #999;";
-            echo "<tr><td class='param-name' title='".htmlspecialchars($p['nombre'])."'>{$p['nombre']}</td><td style='{$estilo_col_ok}'>" . ($txt_verde_cal !== '' ? $txt_verde_cal : '-') . "</td><td style='{$estilo_col_err}'>" . ($txt_rojo_cal !== '' ? $txt_rojo_cal : '-') . "</td>";
-            foreach ($horas_columnas as $hora) {
+            $estilo_col_ok = ($txt_verde_cal !== '') ? "background-color: #2e8b57 !important; border: 1px solid #257447 !important; color: #ffffff !important; font-weight: bold;" : "background-color: #f9f9f9 !important; color: #999;";
+            $estilo_col_err = ($txt_rojo_cal !== '') ? "background-color: #c94436 !important; border: 1px solid #a9362c !important; color: #ffffff !important; font-weight: bold;" : "background-color: #f9f9f9 !important; color: #999;";
+            echo "<tr><td class='param-name' title='".htmlspecialchars($p['nombre'])."'>{$p['nombre']}</td><td class='col-rango-ok' style='{$estilo_col_ok}'>" . ($txt_verde_cal !== '' ? $txt_verde_cal : '-') . "</td><td class='col-rango-err' style='{$estilo_col_err}'>" . ($txt_rojo_cal !== '' ? $txt_rojo_cal : '-') . "</td>";
+            foreach ($horas_columnas_calderas as $hora) {
                 $valor = getData($caldera_nombre, $hora, $p['slug'], $fecha_filtro);
                 $estilo = '';
                 if ($p['tipo'] !== 'info' && $p['tipo'] !== 'texto' && isset($config[$p['config_slug']])) {
@@ -333,7 +499,8 @@ function colorTexto($v) {
             }
             echo "</tr>";
         }
-        echo "</tbody></table></div>";
+        echo "</tbody></table>";
+        echo "</div>";
     }
     ?>
 </div>
@@ -347,7 +514,7 @@ function colorTexto($v) {
     foreach ($datos_calentadores as $row) {
         $equipo = $row['equipo'];
         $hora_registro = substr($row['hora'], 0, 2);
-        $hora_bloque = str_pad(floor((int)$hora_registro / 2) * 2, 2, "0", STR_PAD_LEFT) . ":00";
+        $hora_bloque = str_pad(floor((int)$hora_registro / $intervalo_calderas) * $intervalo_calderas, 2, "0", STR_PAD_LEFT) . ":00";
         $datos_calentadores_pivot[$equipo][$hora_bloque] = $row;
     }
 
@@ -423,17 +590,17 @@ function colorTexto($v) {
                 <td class='doc-header-meta'>
                     <table>
                         <tr><td>Codigo: MAN F 027</td></tr>
-                        <tr><td>Revisión: 000</td></tr>
-                        <tr><td>Fecha de Revisión: 13-JUL-26</td></tr>
-                        <tr><td>Fecha de Emisión: 14-JUL-26</td></tr>
+                        <tr><td>Revisión: {$num_revision}</td></tr>
+                        <tr><td>Fecha de Revisión: {$fecha_revision_doc}</td></tr>
+                        <tr><td>Fecha de Emisión: {$fecha_emision_doc}</td></tr>
                         <tr><td>Página: 1 de 1</td></tr>
                     </table>
                 </td>
             </tr>
         </table>";
         echo "<div class='title-caldera'><span>Equipo: {$calentador_nombre}</span><span>Fecha: {$fecha_filtro}</span></div>";
-        echo "<table><thead><tr class='header-blue'><th>Parámetro</th><th style='background-color:#2e8b57 !important; border:1px solid #257447 !important; color:white !important;'>✓ Rango OK</th><th style='background-color:#c94436 !important; border:1px solid #a9362c !important; color:white !important;'>✕ Fuera Rango</th>";
-        foreach ($horas_columnas as $hora) { echo "<th>{$hora}</th>"; }
+        echo "<table><thead><tr class='header-blue'><th>Parámetro</th><th class='col-rango-ok th-rango-ok'>✓ Rango OK</th><th class='col-rango-err th-rango-err'>✕ Fuera Rango</th>";
+        foreach ($horas_columnas_calderas as $hora) { echo "<th>{$hora}</th>"; }
         echo "</tr></thead><tbody>";
 
         if (isset($datos_calentadores_pivot[$calentador_nombre])) {
@@ -455,10 +622,10 @@ function colorTexto($v) {
                         $txt_rojo_calent = "> {$v_max_c}";
                     }
                 }
-                $estilo_col_ok_c = ($txt_verde_calent !== '') ? "background-color: #2e8b57 !important; border: 1px solid #257447 !important; color: #ffffff !important; font-weight: bold; font-size: 13px;" : "background-color: #f9f9f9 !important; color: #999;";
-                $estilo_col_err_c = ($txt_rojo_calent !== '') ? "background-color: #c94436 !important; border: 1px solid #a9362c !important; color: #ffffff !important; font-weight: bold; font-size: 13px;" : "background-color: #f9f9f9 !important; color: #999;";
-                echo "<tr><td class='param-name' title='".htmlspecialchars($p['nombre'])."'>" . htmlspecialchars($p['nombre']) . "</td><td style='{$estilo_col_ok_c}'>" . ($txt_verde_calent !== '' ? $txt_verde_calent : '-') . "</td><td style='{$estilo_col_err_c}'>" . ($txt_rojo_calent !== '' ? $txt_rojo_calent : '-') . "</td>";
-                foreach ($horas_columnas as $hora) {
+                $estilo_col_ok_c = ($txt_verde_calent !== '') ? "background-color: #2e8b57 !important; border: 1px solid #257447 !important; color: #ffffff !important; font-weight: bold;" : "background-color: #f9f9f9 !important; color: #999;";
+                $estilo_col_err_c = ($txt_rojo_calent !== '') ? "background-color: #c94436 !important; border: 1px solid #a9362c !important; color: #ffffff !important; font-weight: bold;" : "background-color: #f9f9f9 !important; color: #999;";
+                echo "<tr><td class='param-name' title='".htmlspecialchars($p['nombre'])."'>" . htmlspecialchars($p['nombre']) . "</td><td class='col-rango-ok' style='{$estilo_col_ok_c}'>" . ($txt_verde_calent !== '' ? $txt_verde_calent : '-') . "</td><td class='col-rango-err' style='{$estilo_col_err_c}'>" . ($txt_rojo_calent !== '' ? $txt_rojo_calent : '-') . "</td>";
+                foreach ($horas_columnas_calderas as $hora) {
                     $valor = getDataCalentador($calentador_nombre, $hora, $p['slug'], $datos_calentadores_pivot);
                     $estilo = '';
                     if ($p['tipo'] !== 'info' && isset($config_calentadores[$calentador_nombre][$p['config_slug']])) {
@@ -471,12 +638,52 @@ function colorTexto($v) {
                 echo "</tr>";
             }
         } else {
-            $colspan = count($horas_columnas) + 3;
+            $colspan = count($horas_columnas_calderas) + 3;
             echo "<tr><td colspan='{$colspan}' style='text-align:center; color:#666; padding: 20px;'>No hay registros para este equipo en la fecha seleccionada.</td></tr>";
         }
-        echo "</tbody></table></div>";
+        echo "</tbody></table>";
+        echo "</div>";
     }
     ?>
+</div>
+
+<!-- ============================================== -->
+<!-- PESTAÑA 4: CONTROL DE CAMBIOS                  -->
+<!-- ============================================== -->
+<div id="ControlCambios" class="tab-content" style="display:none;">
+    <div style="background:#fff; padding:24px; border-radius:10px; box-shadow:0 4px 12px rgba(0,0,0,0.06); max-width:950px; margin:0 auto;">
+        <h3 style="margin-top:0; color:#1e3a5f; border-bottom:2px solid #e2e8f0; padding-bottom:10px;">
+            <i class="fas fa-history"></i> Control de Cambios de Formatos (MAN F 029 / MAN F 027)
+        </h3>
+        <p style="font-size:13px; color:#475569; margin-bottom:16px;">
+            Revisión vigente para la fecha consultada (<b><?php echo htmlspecialchars($fecha_filtro); ?></b>):
+            <span style="background:#0284c7; color:#fff; padding:3px 10px; border-radius:999px; font-weight:bold;">Rev. <?php echo $num_revision; ?></span>
+        </p>
+        <table class="tabla-cambios" style="margin-top:0;">
+            <thead>
+                <tr>
+                    <th>Revisión</th>
+                    <th>Fecha de Revisión</th>
+                    <th>Fecha de Emisión</th>
+                    <th>Descripción del Cambio</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr<?php echo !$es_rev_001 ? " class='rev-activa'" : ""; ?>>
+                    <td class="rev-col">Rev. 000</td>
+                    <td class="fecha-col">14-JUL-26</td>
+                    <td class="fecha-col">14-JUL-26</td>
+                    <td>Emisión inicial (vigente hasta el 29-NOV-26): bitácora diaria de calderas (MAN F 029) y calentadores (MAN F 027) con registros cada 2 horas.</td>
+                </tr>
+                <tr<?php echo $es_rev_001 ? " class='rev-activa'" : ""; ?>>
+                    <td class="rev-col">Rev. 001</td>
+                    <td class="fecha-col">30-NOV-26</td>
+                    <td class="fecha-col">30-NOV-26</td>
+                    <td>Actualización de formato vigente desde el 30-NOV-26: registros operativos cada 4 horas en calderas y calentadores.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
 </div>
 
 <!-- ============================================== -->

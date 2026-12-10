@@ -2,7 +2,7 @@
 session_start();
 include("../db.php"); 
 
-//if (!isset($_SESSION['nomina'])) { header("Location: index.php"); exit(); }
+//if (!isset($_SESSION['nomina'])) { header("Location: ../index.php"); exit(); }
 
 $caldera_filtro = $_GET['c'] ?? 'CALDERA MYRGGO';
 $anio = (int)($_GET['anio'] ?? date('Y')); // Convertido a entero para mayor seguridad

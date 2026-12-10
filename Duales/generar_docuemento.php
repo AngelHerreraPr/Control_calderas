@@ -84,17 +84,17 @@ try {
                 <?php foreach ($registros as $reg): 
                 ?>
                     <tr>
-                        <td><strong><?= htmlspecialchars($reg['nombre_grupo']) ?></strong></td>
-                        <td><?= htmlspecialchars($reg['equipo_a']) ?></td>
-                        <td><?= htmlspecialchars($reg['equipo_b']) ?></td>
-                        <td><?= htmlspecialchars($reg['estado_a']) ?></td>
-                        <td><?= htmlspecialchars($reg['estado_b']) ?></td>
+                        <td><strong><?= htmlspecialchars((string)($reg['nombre_grupo'] ?? '')) ?></strong></td>
+                        <td><?= htmlspecialchars((string)($reg['equipo_a'] ?? '')) ?></td>
+                        <td><?= htmlspecialchars((string)($reg['equipo_b'] ?? '')) ?></td>
+                        <td><?= htmlspecialchars((string)($reg['estado_a'] ?? '')) ?></td>
+                        <td><?= htmlspecialchars((string)($reg['estado_b'] ?? '')) ?></td>
                         <td><?= ($reg['estado_a']=='Verde' && $reg['estado_b']=='Verde') ? 'OK' : 'Rev' ?></td>
-                        <td style="text-align: left;"><?= htmlspecialchars($reg['comentarios_a'] . " " . $reg['comentarios_b']) ?></td>
-                        <td><?= htmlspecialchars($reg['accion_mantenimiento']) ?></td>
-                        <td><?= htmlspecialchars($reg['fecha_compromiso']) ?></td>
-                        <td><?= htmlspecialchars($reg['responsable']) ?></td>
-                        <td><?= htmlspecialchars($reg['numero_ot']) ?></td>
+                        <td style="text-align: left;"><?= htmlspecialchars(trim((string)($reg['comentarios_a'] ?? '') . " " . (string)($reg['comentarios_b'] ?? ''))) ?></td>
+                        <td><?= htmlspecialchars((string)($reg['accion_mantenimiento'] ?? '')) ?></td>
+                        <td><?= htmlspecialchars((string)($reg['fecha_compromiso'] ?? '')) ?></td>
+                        <td><?= htmlspecialchars((string)($reg['responsable'] ?? '')) ?></td>
+                        <td><?= htmlspecialchars((string)($reg['numero_ot'] ?? '')) ?></td>
                     </tr>
                 <?php endforeach; ?>
             </tbody>
@@ -116,7 +116,7 @@ try {
     $html_content = ob_get_clean();
     $stmtInsert = $db->prepare("INSERT INTO documentos_seguimiento (fecha_origen, area_nombre, generado_por, contenido_html) VALUES (?, ?, 'Sistema', ?)");
     $stmtInsert->execute([$fecha, $area_nombre, $html_content]);
-    header("Location: ver_documento.php?id=" . $db->lastInsertId());
+    header("Location: Ver_documento.php?id=" . $db->lastInsertId());
     exit();
 } catch (Exception $e) { die("Error"); }
 ?>

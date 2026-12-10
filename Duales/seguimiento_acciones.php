@@ -1,6 +1,6 @@
 <?php
 session_start();
-date_default_timezone_set('America/Mazatlan');
+date_default_timezone_set('America/Mexico_City');
 
 if (!isset($_SESSION['nomina'])) {
     header("Location: index.php");
@@ -92,10 +92,10 @@ try {
                                 <?php if (!empty($acc['comentarios_a'])) echo "<strong>A:</strong> " . htmlspecialchars($acc['comentarios_a']) . "<br>"; ?>
                                 <?php if (!empty($acc['comentarios_b'])) echo "<strong>B:</strong> " . htmlspecialchars($acc['comentarios_b']); ?>
                             </td>
-                            <td class="accion-texto"><?= nl2br(htmlspecialchars($acc['accion_mantenimiento'])) ?></td>
-                            <td class="fecha-c"><?= htmlspecialchars($acc['fecha_compromiso']) ?></td>
-                            <td><strong><?= htmlspecialchars($acc['responsable']) ?></strong></td>
-                            <td><?= htmlspecialchars($acc['numero_ot']) ?></td>
+                            <td class="accion-texto"><?= nl2br(htmlspecialchars((string)($acc['accion_mantenimiento'] ?? ''))) ?></td>
+                            <td class="fecha-c"><?= htmlspecialchars((string)($acc['fecha_compromiso'] ?? '-')) ?></td>
+                            <td><strong><?= htmlspecialchars((string)($acc['responsable'] ?? '-')) ?></strong></td>
+                            <td><?= htmlspecialchars((string)($acc['numero_ot'] ?? '-')) ?></td>
                         </tr>
                     <?php endforeach; ?>
                 <?php else: ?>

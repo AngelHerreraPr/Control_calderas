@@ -460,7 +460,9 @@ try {
                 </div>
                 <a href="reporte_diario.php" class="btn-reporte">Reporte del Día</a>
                 <a href="seguimiento_documentos.php" class="btn-archivero">Archivero</a>
-                <a href="../index.php" class="btn-logout">Cerrar Sesión</a>
+                <a href="galeria_evidencias.php" class="btn-reporte" style="background:#17a2b8;">📸 Evidencias</a>
+                <a href="../index.php" class="btn-reporte" style="background:#19355C;">← Portal</a>
+                <a href="../index.php?logout=1" class="btn-logout">Cerrar Sesión</a>
             </div>
         </div>
 

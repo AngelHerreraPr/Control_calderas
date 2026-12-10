@@ -17,8 +17,12 @@ if (isset($_POST['registros']) && is_array($_POST['registros'])) {
             foreach ($campos as $campo => $valor) {
                 // Doble verificación: el campo debe estar en nuestra lista blanca
                 if (in_array($campo, $columnas_permitidas)) {
+                    $val_limpio = trim((string)$valor);
+                    if ($campo === 'fecha_compromiso' && ($val_limpio === '' || $val_limpio === '0000-00-00')) {
+                        $val_limpio = null;
+                    }
                     $stmt = $db->prepare("UPDATE historial_duales SET `$campo` = ? WHERE id = ?");
-                    $stmt->execute([trim($valor), $id_historial]);
+                    $stmt->execute([$val_limpio, $id_historial]);
                 }
             }
         }

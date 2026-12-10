@@ -1,13 +1,14 @@
 <?php
 session_start();
 include("../db.php");
+require_once "evidencia_helper.php";
 
 // 1. Recibir el ID del equipo desde el botón "Historial"
 $id_equipo = isset($_GET['id_equipo']) ? intval($_GET['id_equipo']) : 0;
 
 try {
     // 2. Obtener el nombre del equipo y a qué área pertenece
-    $stmtEq = $db->prepare("SELECT nombre_grupo, area_id FROM equipos_duales WHERE id = ?");
+    $stmtEq = $db->prepare("SELECT e.nombre_grupo, e.area_id, e.equipo_a, e.equipo_b, a.nombre_area FROM equipos_duales e LEFT JOIN areas_duales a ON e.area_id = a.id WHERE e.id = ?");
     $stmtEq->execute([$id_equipo]);
     $equipo = $stmtEq->fetch(PDO::FETCH_ASSOC);
 
@@ -31,6 +32,30 @@ try {
     $stmtHistorial->execute([$id_equipo]);
     $historial = $stmtHistorial->fetchAll(PDO::FETCH_ASSOC);
 
+    // 4. Escanear todas las fotos del equipo en el NAS/local y agruparlas por fecha (YYYY-MM-DD)
+    $todas_fotos_equipo = obtenerTodasEvidenciasEquipo(
+        $equipo['nombre_area'] ?? '',
+        $equipo['equipo_a'] ?? '',
+        $equipo['equipo_b'] ?? ''
+    );
+    $fotos_por_fecha = [];
+    foreach ($todas_fotos_equipo as $f_eq) {
+        $clave_f = $f_eq['fecha_ymd'] ?: 'sin_fecha';
+        $fotos_por_fecha[$clave_f][] = $f_eq;
+    }
+    $fechas_en_tabla = [];
+    foreach ($historial as $h_row) {
+        if (!empty($h_row['fecha_registro'])) {
+            $fechas_en_tabla[date('Y-m-d', strtotime($h_row['fecha_registro']))] = true;
+        }
+    }
+    $fotos_otras_fechas = [];
+    foreach ($todas_fotos_equipo as $f_eq) {
+        if (empty($f_eq['fecha_ymd']) || !isset($fechas_en_tabla[$f_eq['fecha_ymd']])) {
+            $fotos_otras_fechas[] = $f_eq;
+        }
+    }
+
 } catch (Exception $e) {
     die("Error en la BD: " . $e->getMessage());
 }
@@ -53,7 +78,7 @@ try {
         td { padding: 14px; border-bottom: 1px solid #ddd; text-align: center; font-size: 14px; }
         tr:hover { background-color: #f8f9fa; }
 
-        .badge { padding: 6px 12px; border-radius: 12px; font-size: 12px; font-weight: bold; color: white; display: inline-block;}
+        .badge { padding: 6px 12px; border-radius: 12px; font-size: 12px; font-weight: bold; color: white; background-color: #64748b; display: inline-block;}
         .operativo, .verde { background-color: #28a745; }
         .revisión, .amarillo { background-color: #ffc107; color: #333; }
         .falla, .rojo { background-color: #dc3545; }
@@ -137,6 +162,23 @@ try {
         <a href="equipos.php?id_area=<?= $id_area ?>" class="btn-regresar">⬅️ Volver a la Tabla</a>
     </div>
 
+    <?php if (!empty($fotos_otras_fechas)): ?>
+        <div style="background: #f0f9ff; border: 1px solid #bae6fd; border-left: 5px solid #17a2b8; border-radius: 8px; padding: 14px 18px; margin-bottom: 18px;">
+            <div style="font-weight: bold; color: #0c4a6e; margin-bottom: 8px; font-size: 14px;">
+                📸 Evidencias encontradas en el NAS para este equipo (<?= count($fotos_otras_fechas) ?>):
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                <?php foreach ($fotos_otras_fechas as $idx_of => $f_of):
+                    $lbl_of = etiquetaEvidenciaDual($f_of['ruta'], $idx_of, count($fotos_otras_fechas)) . ' (' . $f_of['fecha_fmt'] . ')';
+                ?>
+                    <button onclick="abrirVisor('<?= urlencode($f_of['ruta']) ?>', '<?= htmlspecialchars(addslashes($nombre_equipo . ' — ' . $f_of['fecha_fmt'])) ?>')" class="btn-foto" style="border:none; cursor:pointer; padding: 7px 12px; border-radius: 6px; background: #17a2b8; color: white; font-weight: bold;">
+                        <?= htmlspecialchars($lbl_of) ?>
+                    </button>
+                <?php endforeach; ?>
+            </div>
+        </div>
+    <?php endif; ?>
+
     <table>
         <thead>
             <tr>
@@ -155,25 +197,58 @@ try {
                     <tr>
                         <td><strong><?= date('d/m/Y H:i', strtotime($reg['fecha_registro'])) ?></strong></td>
                         
-                        <td>Equipo <?= htmlspecialchars($reg['componente']) ?></td>
+                        <td><?= !empty($reg['componente']) ? 'Equipo ' . htmlspecialchars((string)$reg['componente']) : htmlspecialchars(($equipo['equipo_a'] ?? 'A') . ' / ' . ($equipo['equipo_b'] ?? 'B')) ?></td>
                         
                         <td>
                             <?php 
-                                $clase = strtolower(str_replace(' ', '', $reg['status_general'] ?? ''));
-                                echo "<span class='badge $clase'>" . htmlspecialchars($reg['status_general'] ?? 'N/A') . "</span>";
+                                $status_txt = !empty($reg['status_general']) ? $reg['status_general'] : (!empty($reg['estatus_ot']) ? $reg['estatus_ot'] : 'Registrado');
+                                $clase = strtolower(str_replace(' ', '', $status_txt));
+                                echo "<span class='badge $clase'>" . htmlspecialchars((string)$status_txt) . "</span>";
                             ?>
                         </td>
                         
-                        <td><?= htmlspecialchars($reg['accion_mantenimiento']) ?></td>
-                        <td><?= htmlspecialchars($reg['responsable']) ?></td>
-                        <td><?= htmlspecialchars($reg['comentarios']) ?></td>
+                        <td><?= htmlspecialchars((string)($reg['accion_mantenimiento'] ?? '-')) ?></td>
+                        <td><?= htmlspecialchars((string)($reg['responsable'] ?? '-')) ?></td>
+                        <td>
+                            <?php
+                                $com_partes = [];
+                                if (!empty($reg['comentarios_a'])) $com_partes[] = '<strong>A:</strong> ' . htmlspecialchars((string)$reg['comentarios_a']);
+                                if (!empty($reg['comentarios_b'])) $com_partes[] = '<strong>B:</strong> ' . htmlspecialchars((string)$reg['comentarios_b']);
+                                if (empty($com_partes) && !empty($reg['comentarios'])) $com_partes[] = htmlspecialchars((string)$reg['comentarios']);
+                                echo !empty($com_partes) ? implode('<br>', $com_partes) : '-';
+                            ?>
+                        </td>
                         
                         <td>
-                            <?php if(!empty($reg['evidencia_foto'])): ?>
-                                <button onclick="abrirVisor('<?= urlencode($reg['evidencia_foto']) ?>', '<?= htmlspecialchars(addslashes($nombre_equipo)) ?>')" class="btn-foto" style="border:none; cursor:pointer; padding: 6px 12px; border-radius: 5px; background: #17a2b8; color: white; font-weight: bold;">
-                                    📸 Ver Foto
+                            <?php
+                                $fotos_reg = obtenerEvidenciasDual(
+                                    $reg['evidencia_foto'] ?? '',
+                                    $equipo['nombre_area'] ?? '',
+                                    $equipo['equipo_a'] ?? '',
+                                    $equipo['equipo_b'] ?? '',
+                                    $reg['fecha_registro'] ?? null,
+                                    true
+                                );
+                                // Si no hubo por ruta exacta, revisar el índice escaneado por fecha (incluye filemtime)
+                                if (empty($fotos_reg) && !empty($reg['fecha_registro'])) {
+                                    $f_ymd = date('Y-m-d', strtotime($reg['fecha_registro']));
+                                    if (!empty($fotos_por_fecha[$f_ymd])) {
+                                        $tot_f = count($fotos_por_fecha[$f_ymd]);
+                                        foreach ($fotos_por_fecha[$f_ymd] as $idx_f => $f_nas) {
+                                            $fotos_reg[] = [
+                                                'ruta'  => $f_nas['ruta'],
+                                                'label' => etiquetaEvidenciaDual($f_nas['ruta'], $idx_f, $tot_f)
+                                            ];
+                                        }
+                                    }
+                                }
+                                if (!empty($fotos_reg)):
+                                    foreach ($fotos_reg as $f_item):
+                            ?>
+                                <button onclick="abrirVisor('<?= urlencode($f_item['ruta']) ?>', '<?= htmlspecialchars(addslashes($nombre_equipo)) ?>')" class="btn-foto" style="border:none; cursor:pointer; padding: 6px 10px; border-radius: 5px; background: #17a2b8; color: white; font-weight: bold; margin: 2px;">
+                                    <?= htmlspecialchars($f_item['label']) ?>
                                 </button>
-                            <?php else: ?>
+                            <?php endforeach; else: ?>
                                 <span style="color: #999;">Sin Evidencia</span>
                             <?php endif; ?>
                         </td>

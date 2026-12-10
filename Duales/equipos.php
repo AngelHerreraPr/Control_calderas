@@ -5,6 +5,7 @@ if (!isset($_SESSION['nomina'])) {
     exit();
 }
 include("../db.php");
+require_once "evidencia_helper.php";
 
 $id_area_activa = isset($_GET['id_area']) ? intval($_GET['id_area']) : null;
 $equipos = [];
@@ -85,6 +86,7 @@ if ($id_area_activa) {
         <div class="header-main">
             <h1>Área: <?= htmlspecialchars($nombre_area_activa) ?></h1>
             <div style="display: flex; align-items: center;">
+                <a href="galeria_evidencias.php?area=<?= urlencode(preg_replace('/[^\w\.-]/u', '_', $nombre_area_activa)) ?>" class="btn-regresar" style="background:#17a2b8;">📸 Ver Evidencias</a>
                 <a href="index.php" class="btn-regresar">⬅️ Volver al Menú</a>
             </div>
         </div>
@@ -121,9 +123,20 @@ if ($id_area_activa) {
                                 <td><?= $eq['estado_b'] ? "<span class='badge ".strtolower($eq['estado_b'])."'>".$eq['estado_b']."</span>" : "-" ?></td>
                                 <td><?= $clase_badge ? "<span class='badge $clase_badge'>$status_calc</span>" : "<span style='color:#999;'>$status_calc</span>" ?></td>
                                 <td>
-                                    <?php if ($eq['evidencia_foto']): ?>
-                                        <button onclick="abrirVisor('<?= urlencode($eq['evidencia_foto']) ?>', '<?= htmlspecialchars(addslashes($eq['nombre_grupo'])) ?>')" style="border:none; cursor:pointer; padding: 6px 12px; border-radius: 5px; background: #17a2b8; color: white; font-weight: bold;">📸 Ver Foto</button>
-                                    <?php else: ?> Sin evidencia <?php endif; ?>
+                                    <?php
+                                        $fotos_eq = obtenerEvidenciasDual(
+                                            $eq['evidencia_foto'] ?? '',
+                                            $nombre_area_activa,
+                                            $eq['equipo_a'] ?? '',
+                                            $eq['equipo_b'] ?? '',
+                                            $eq['fecha_registro'] ?? null,
+                                            false
+                                        );
+                                        if (!empty($fotos_eq)):
+                                            foreach ($fotos_eq as $f_item):
+                                    ?>
+                                        <button onclick="abrirVisor('<?= urlencode($f_item['ruta']) ?>', '<?= htmlspecialchars(addslashes($eq['nombre_grupo'])) ?>')" style="border:none; cursor:pointer; padding: 6px 10px; border-radius: 5px; background: #17a2b8; color: white; font-weight: bold; margin: 2px;"><?= htmlspecialchars($f_item['label']) ?></button>
+                                    <?php endforeach; else: ?> Sin evidencia <?php endif; ?>
                                 </td>
                                 <td><?= $eq['accion_mantenimiento'] ? htmlspecialchars($eq['accion_mantenimiento']) : '-' ?></td>
                                 <td>

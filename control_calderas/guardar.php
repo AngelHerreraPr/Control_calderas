@@ -5,7 +5,7 @@ date_default_timezone_set('America/Mexico_City');
 include("../db.php");
 
 if (!isset($_SESSION['nomina'])) { 
-    header("Location: index.php"); 
+    header("Location: ../index.php"); 
     exit(); 
 }
 
@@ -13,28 +13,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     
     $caldera = $_POST['caldera'];
     $ahora_c = get_fecha_hora_centro();
-    $fecha = !empty($_POST['fecha']) ? $_POST['fecha'] : $ahora_c->format('Y-m-d');
-    
-    // Tomar la hora enviada desde la pantalla (en hora Centro) o la calculada con la función de Centro
-    if (!empty($_POST['hora'])) {
-        $hora_post = trim($_POST['hora']);
-        if (strlen($hora_post) === 5) {
-            $hora_registro = $hora_post . ':' . $ahora_c->format('s');
+    $hoy_str = $ahora_c->format('Y-m-d');
+    $fecha_cambio_4h = '2026-11-30';
+
+    // Permiso exclusivo para nómina 3732 de subir registros extemporáneos (fecha/hora faltante)
+    $puede_extemporaneo = ((string)$_SESSION['nomina'] === '3732');
+    $es_captura_extemporanea = ($puede_extemporaneo && isset($_POST['modo_extemporaneo']) && $_POST['modo_extemporaneo'] === '1');
+
+    if ($es_captura_extemporanea) {
+        $fecha_post = trim((string)($_POST['fecha'] ?? ''));
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha_post) && $fecha_post <= $hoy_str) {
+            $fecha = $fecha_post;
         } else {
-            $hora_registro = $hora_post;
+            echo "<script src='../alertas.js'></script><script>error('La fecha seleccionada no es válida o es futura.'); setTimeout(() => { window.history.back(); }, 2000);</script>";
+            exit();
         }
-        $hora_entera = (int)substr($hora_post, 0, 2);
+
+        $hora_post = trim((string)($_POST['hora'] ?? ''));
+        if (preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $hora_post)) {
+            $hora_registro = (strlen($hora_post) === 5) ? ($hora_post . ':00') : $hora_post;
+            $hora_entera = (int)substr($hora_registro, 0, 2);
+            if ($hora_entera < 0 || $hora_entera > 23) {
+                echo "<script src='../alertas.js'></script><script>error('La hora seleccionada no es válida.'); setTimeout(() => { window.history.back(); }, 2000);</script>";
+                exit();
+            }
+        } else {
+            echo "<script src='../alertas.js'></script><script>error('Debes indicar una hora válida para la captura extemporánea.'); setTimeout(() => { window.history.back(); }, 2000);</script>";
+            exit();
+        }
     } else {
+        // Para todos los demás usuarios (o 3732 en modo normal): siempre fecha y hora actual del Centro
+        $fecha = $hoy_str;
         $hora_registro = $ahora_c->format('H:i:s');
         $hora_entera = (int)$ahora_c->format('H');
-    } 
-    $inicio_bloque = (floor($hora_entera / 2) * 2); 
+    }
+
+    // Esquema de bloques: cada 4 horas a partir del 2026-12-07, cada 2 horas para fechas anteriores
+    $es_esquema_4h = ($fecha >= $fecha_cambio_4h);
+    $intervalo_horas = $es_esquema_4h ? 4 : 2;
+    $inicio_bloque = (int)(floor($hora_entera / $intervalo_horas) * $intervalo_horas);
     
     $inicio_fmt = str_pad($inicio_bloque, 2, "0", STR_PAD_LEFT) . ":00:00";
-    $fin_fmt = str_pad($inicio_bloque + 1, 2, "0", STR_PAD_LEFT) . ":59:59";
+    $fin_fmt = str_pad($inicio_bloque + $intervalo_horas - 1, 2, "0", STR_PAD_LEFT) . ":59:59";
 
     // LA MAGIA 1: Agregamos "AND presion IS NOT NULL AND presion != ''" 
-    // Para que ignore completamente el registro del gas y te deje guardar tu caldera a las 6
+    // Para que ignore completamente el registro del gas y deje guardar la caldera en su bloque
     $sql_check = "SELECT COUNT(*) FROM registros 
                   WHERE caldera = :caldera 
                   AND fecha = :fecha 
@@ -53,7 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($check > 0) {
         $hora_mostrar = str_pad($inicio_bloque, 2, "0", STR_PAD_LEFT) . ":00";
-        echo "<script src='../alertas.js'></script><script>error('Ya se realizó el registro normal para el horario de las $hora_mostrar. ¡No se puede sobreescribir!'); setTimeout(() => { window.location.href = 'menu.php'; }, 2000);</script>";
+        echo "<script src='../alertas.js'></script><script>error('Ya se realizó el registro para el bloque de las $hora_mostrar ($fecha). ¡No se puede sobreescribir!'); setTimeout(() => { window.location.href = 'menu.php'; }, 2500);</script>";
         exit(); 
     }
 
@@ -70,17 +93,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    // Verificaciones obligatorias solo entre 2-3:59 AM y 14-15:59 (2PM-3:59PM)
-    if (!$is_fo && (($hora_entera >= 2 && $hora_entera <= 3) || ($hora_entera >= 14 && $hora_entera <= 15))) {
+    // Verificaciones de turno obligatorias:
+    // Esquema 4h: bloques 00:00-03:59 y 12:00-15:59 | Esquema 2h anterior: 02:00-03:59 y 14:00-15:59
+    $es_ventana_verif = $es_esquema_4h
+        ? (($hora_entera >= 0 && $hora_entera <= 3) || ($hora_entera >= 12 && $hora_entera <= 15))
+        : (($hora_entera >= 2 && $hora_entera <= 3) || ($hora_entera >= 14 && $hora_entera <= 15));
+
+    if (!$is_fo && $es_ventana_verif) {
         if (empty($_POST['verif_flama']) || empty($_POST['verif_fugas']) || empty($_POST['verif_alarmas'])) {
-            $hora_txt = str_pad($hora_entera, 2, "0", STR_PAD_LEFT) . ":00";
-            echo "<script src='../alertas.js'></script><script>error('Es obligatorio llenar la Verificación de Turno para las $hora_txt.'); setTimeout(() => { window.history.back(); }, 2000);</script>";
+            $hora_txt = str_pad($inicio_bloque, 2, "0", STR_PAD_LEFT) . ":00";
+            echo "<script src='../alertas.js'></script><script>error('Es obligatorio llenar la Verificación de Turno para el bloque de las $hora_txt.'); setTimeout(() => { window.history.back(); }, 2000);</script>";
             exit();
         }
     }
 
-    // Purgas obligatorias: ventana de 1 hora entera a las 8, 12 y 4 (horas 0, 4, 8, 12, 16, 20)
-    $es_hora_purga = in_array($hora_entera, [0, 4, 8, 12, 16, 20]);
+    // Purgas obligatorias: en esquema 4h en todos los bloques; en esquema 2h anterior solo en 0, 4, 8, 12, 16, 20
+    $es_hora_purga = $es_esquema_4h ? true : in_array($hora_entera, [0, 4, 8, 12, 16, 20]);
     if (!$is_fo && $es_hora_purga) {
         if (empty($_POST['purga_realizada'])) {
             $hora_txt = str_pad($inicio_bloque, 2, "0", STR_PAD_LEFT) . ":00";
@@ -135,7 +163,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $webhook_url = "https://progelmexico.webhook.office.com/webhookb2/e93cb990-9930-4401-bfec-20dd272dfa02@28a9eec6-7db5-4994-a8e1-6ca14948f6b7/IncomingWebhook/80dc04b928ab4ce3a5b05e01939df088/a1bc6bce-f135-4cf5-bf06-73caa1622f11/V2ZmQJ0PwyEs8DmL8ISmVTyQJxa_ALoz-XaiHSjDDjCzw1";
         $operador = $_SESSION['nombre_usuario'] ?? $_SESSION['nomina'];
         $estado = $is_fo ? "FUERA DE OPERACIÓN ❌" : "OPERANDO NORMAL ✅";
-        $color_tarjeta = $is_fo ? "E74C3C" : "009688"; 
+        if ($es_captura_extemporanea) {
+            $estado .= " (Captura extemporánea)";
+        }
+        $color_tarjeta = $is_fo ? "E74C3C" : "009688";
+        $fecha_dt_msg = DateTime::createFromFormat('Y-m-d', $fecha);
+        $fecha_msg = $fecha_dt_msg ? $fecha_dt_msg->format('d/m/Y') : $fecha;
 
         $mensaje_teams = [
             "@type" => "MessageCard",
@@ -149,7 +182,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     "activitySubtitle" => "👤 Registrado por: **" . $operador . "**",
                     "facts" => [
                         ["name" => "Estatus del Equipo:", "value" => $estado],
-                        ["name" => "Fecha:", "value" => $ahora_c->format('d/m/Y')],
+                        ["name" => "Fecha:", "value" => $fecha_msg],
                         ["name" => "Hora de captura:", "value" => substr($hora_registro, 0, 5)]
                     ],
                     "markdown" => true

@@ -30,7 +30,7 @@ if (!isset($_SESSION['nomina'])) {
                     if (in_array($_SESSION['nomina'], $nominas_solo_lectura, true)) {
                         header("Location: control_calderas/reporte_lectura.php");
                     } else {
-                        header("Location: control_calderas/menu.php");
+                        header("Location: index.php");
                     }
                     exit();
                 } else {

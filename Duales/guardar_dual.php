@@ -5,7 +5,8 @@ ini_set('display_startup_errors', 1);
 error_reporting(E_ALL);
 
 require_once '../db.php';
-require_once '../config.php'; 
+require_once '../config.php';
+require_once 'evidencia_helper.php';
 
 function mostrarAlerta($tipo, $mensaje, $url_destino = '') {
     echo "<!DOCTYPE html><html lang='es'><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width, initial-scale=1.0'>";
@@ -52,18 +53,48 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         
     } catch (Exception $e) { mostrarAlerta('error', 'Error BD: ' . addslashes($e->getMessage())); }
         
-    // Guardado de foto
-    if (isset($_FILES['evidencia_foto']) && $_FILES['evidencia_foto']['error'] === UPLOAD_ERR_OK) {
-        $ext = strtolower(pathinfo($_FILES['evidencia_foto']['name'], PATHINFO_EXTENSION));
-        if (in_array($ext, ['png', 'jpg', 'jpeg'], true)) {
-            $carpeta_destino = NAS_DUALES . "$folderArea/$folderEquipo/$folderMes/$folderDia/";
-            if (!file_exists($carpeta_destino)) mkdir($carpeta_destino, 0777, true);
-            $nombre_foto = 'evidencia_' . time() . '.' . $ext;
-            $rutaArchivo = $carpeta_destino . $nombre_foto;
-            move_uploaded_file($_FILES['evidencia_foto']['tmp_name'], $rutaArchivo);
-            $foto_bd = "$folderArea/$folderEquipo/$folderMes/$folderDia/$nombre_foto";
+    // Guardado de fotos (soporta foto_a, foto_b y evidencia_foto; usa NAS y si no responde usa Duales/evidencias/)
+    $ext_permitidas = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
+    $carpeta_rel = "$folderArea/$folderEquipo/$folderMes/$folderDia/";
+    $base_destino = obtenerRutaBaseEvidencias(true);
+    $carpeta_destino = $base_destino
+        . DIRECTORY_SEPARATOR
+        . str_replace('/', DIRECTORY_SEPARATOR, $carpeta_rel);
+
+    $archivos_subidos = [];
+    $rutas_fisicas_subidas = [];
+    $inputs_foto = [
+        'foto_a' => 'A',
+        'foto_b' => 'B',
+        'evidencia_foto' => 'E'
+    ];
+
+    foreach ($inputs_foto as $campo_file => $etiqueta) {
+        if (isset($_FILES[$campo_file]) && $_FILES[$campo_file]['error'] === UPLOAD_ERR_OK) {
+            $ext = strtolower(pathinfo($_FILES[$campo_file]['name'], PATHINFO_EXTENSION));
+            if (in_array($ext, $ext_permitidas, true)) {
+                if (!file_exists($carpeta_destino)) {
+                    @mkdir($carpeta_destino, 0777, true);
+                }
+                $nombre_foto = 'evidencia_' . $etiqueta . '_' . time() . '_' . mt_rand(100, 999) . '.' . $ext;
+                $ruta_fisica = $carpeta_destino . $nombre_foto;
+                if (@move_uploaded_file($_FILES[$campo_file]['tmp_name'], $ruta_fisica)) {
+                    $archivos_subidos[] = $nombre_foto;
+                    $rutas_fisicas_subidas[] = $ruta_fisica;
+                }
+            }
         }
-    } else { $foto_bd = null; }
+    }
+
+    if (count($archivos_subidos) === 1) {
+        $foto_bd = $carpeta_rel . $archivos_subidos[0];
+    } elseif (count($archivos_subidos) > 1) {
+        // Guarda la ruta completa del primero y solo el nombre de los demás separados por "|" para caber en varchar(255)
+        $primera = $carpeta_rel . array_shift($archivos_subidos);
+        $foto_bd = $primera . '|' . implode('|', $archivos_subidos);
+    } else {
+        $foto_bd = null;
+    }
     
     // Transacción BD
     try {
@@ -84,7 +115,9 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 
     } catch (Exception $e) {
         $db->rollBack();
-        if ($rutaArchivo && is_file($rutaArchivo)) @unlink($rutaArchivo);
+        foreach ($rutas_fisicas_subidas as $rf) {
+            if (is_file($rf)) @unlink($rf);
+        }
         mostrarAlerta('error', 'Error interno: ' . addslashes($e->getMessage()));
     }
 }
